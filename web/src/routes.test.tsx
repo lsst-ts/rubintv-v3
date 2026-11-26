@@ -1164,6 +1164,23 @@ test("night report renders folder tabs (text items + plot groups)", async () => 
   expect(screen.getByText("dome")).toBeDefined();
 });
 
+// Night-report objects are indexed, but none of them yields a section: the
+// text object couldn't be read and no plots are up yet.
+test("a night report none of whose sections could be read says so", async () => {
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    const body = /\/night-report\//.test(String(input))
+      ? { date: "2026-04-10", exists: true, text: [], plots: [] }
+      : { ok: true };
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+  }) as unknown as typeof fetch;
+
+  renderAt("/local/lsstcam/night-report?date=2026-04-10");
+  expect(
+    await screen.findByText(/none of its sections could be read/),
+  ).toBeDefined();
+  expect(screen.queryByRole("tab")).toBeNull();
+});
+
 test("/status resolves to the scan-status view, not a location", async () => {
   renderAt("/status");
   expect(await screen.findByText("Scan status")).toBeDefined();
