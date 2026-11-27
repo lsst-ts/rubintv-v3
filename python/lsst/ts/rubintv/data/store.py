@@ -61,6 +61,8 @@ log = get_logger(__name__)
 
 # Key into the per-(location, camera) indexes.
 LocCam = tuple[str, str]
+# (loc_cam, date, channel, seq) — seq is None for the per-day artifact.
+_Slot = tuple[LocCam, str, str, SeqNum | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,11 +177,21 @@ class EventStore:
         caller (e.g. the poll engine) can persist exactly those to disk.
         """
         changes: set[StoreChange] = set()
+        # The index holds one extension per slot, so a slot listed with two
+        # files (legacy data, a sidecar) takes the first and ignores the rest.
+        # Recording each in turn would swap the answer back and forth on every
+        # re-listing and publish each time. The poller lists in sorted key
+        # order, so the first is the file the proxy resolves for the slot.
+        claimed: set[_Slot] = set()
         for i, event in enumerate(events):
             parsed = self._classify(event)
             if parsed is None:
                 continue  # non-conforming key — safely ignored
-            loc_cam, change = parsed
+            loc_cam, change, slot = parsed
+            if slot is not None and event.kind is ObjectKind.CREATED:
+                if slot in claimed:
+                    continue
+                claimed.add(slot)
             # A date the calendar hasn't seen is a calendar change as well as
             # a data change; clients refresh the calendar only on that.
             new_date = (
@@ -225,22 +237,40 @@ class EventStore:
                 await asyncio.sleep(0)
         return {(c.location, c.camera, c.date) for c in changes if c.date is not None}
 
-    def _classify(self, event: ObjectEvent) -> tuple[LocCam, StoreChange | None] | None:
-        """Route an object event to a (loc, cam) and the change it implies."""
+    def _classify(
+        self, event: ObjectEvent
+    ) -> tuple[LocCam, StoreChange | None, _Slot | None] | None:
+        """Route an object event to a (loc, cam) and the change it implies.
+
+        The third item is the index slot a channel object fills, ``None`` for
+        metadata and night-report objects, which are indexed by key.
+        """
         loc = event.location
         if (ev := parse_channel_event(event.key)) is not None:
             loc_cam = (loc, ev.camera)
-            change: StoreChange = (
-                StoreChange("perDay", loc, ev.camera, ev.day_obs)
-                if ev.is_per_day
-                else StoreChange("channelData", loc, ev.camera, ev.day_obs)
+            if ev.is_per_day:
+                # One per-day artifact per channel, whatever its sentinel.
+                return (
+                    loc_cam,
+                    StoreChange("perDay", loc, ev.camera, ev.day_obs),
+                    (loc_cam, ev.day_obs, ev.channel, None),
+                )
+            return (
+                loc_cam,
+                StoreChange("channelData", loc, ev.camera, ev.day_obs),
+                (loc_cam, ev.day_obs, ev.channel, ev.seq_num),
             )
-            return loc_cam, change
         if (md := parse_metadata(event.key)) is not None:
-            return (loc, md.camera), StoreChange("metadata", loc, md.camera, md.day_obs)
+            return (
+                (loc, md.camera),
+                StoreChange("metadata", loc, md.camera, md.day_obs),
+                None,
+            )
         if (nr := parse_night_report(event.key)) is not None:
-            return (loc, nr.camera), StoreChange(
-                "nightReport", loc, nr.camera, nr.day_obs
+            return (
+                (loc, nr.camera),
+                StoreChange("nightReport", loc, nr.camera, nr.day_obs),
+                None,
             )
         return None
 
