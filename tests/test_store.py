@@ -654,6 +654,85 @@ async def test_reapplying_an_unchanged_listing_publishes_nothing() -> None:
         assert bus._queues and next(iter(bus._queues)).empty()  # noqa: SLF001
 
 
+async def test_two_files_in_one_seq_directory_do_not_flip_the_index() -> None:
+    # The index holds one extension per slot. Recording both files in turn
+    # swapped it on every re-listing, which published a change each second.
+    bus = EventBus()
+    store = EventStore(bus)
+    events = [
+        created("lsstcam/2026-04-10/c/000001/a.png"),
+        created("lsstcam/2026-04-10/c/000002/f1.png"),
+        created("lsstcam/2026-04-10/c/000002/f2.jpg"),
+    ]
+    async with bus.subscribe() as stream:
+        await store.apply(events)
+        await _collect(bus, 2, stream)  # channelData + calendarUpdate
+        assert await store.apply(events) == set()
+        assert next(iter(bus._queues)).empty()  # noqa: SLF001
+    # The first listed is the one the proxy resolves for the directory.
+    ext = store.date_index("local", "lsstcam", "2026-04-10").extensions["c"]  # type: ignore[union-attr]
+    assert ext.for_seq(2) == "png"
+
+
+async def test_two_per_day_artifacts_on_a_channel_do_not_flip_the_index() -> None:
+    # The same for the per-day slot, which is one per channel: two files
+    # under one sentinel, or two sentinels.
+    bus = EventBus()
+    store = EventStore(bus)
+    events = [
+        created("lsstcam/2026-04-10/movies/final/f1.gif"),
+        created("lsstcam/2026-04-10/movies/final/f2.mp4"),
+        created("lsstcam/2026-04-10/movies/partial/f3.mp4"),
+    ]
+    async with bus.subscribe() as stream:
+        await store.apply(events)
+        await _collect(bus, 2, stream)  # perDay + calendarUpdate
+        assert await store.apply(events) == set()
+        assert next(iter(bus._queues)).empty()  # noqa: SLF001
+    idx = store.date_index("local", "lsstcam", "2026-04-10")
+    assert idx is not None
+    assert idx.per_day["movies"] == PerDayRef(seq="final", ext="gif")
+
+
+async def test_the_file_left_in_a_seq_directory_takes_over_its_extension() -> None:
+    store = EventStore()
+    await store.apply(
+        [
+            created("lsstcam/2026-04-10/c/000001/a.png"),
+            created("lsstcam/2026-04-10/c/000002/f1.png"),
+            created("lsstcam/2026-04-10/c/000002/f2.jpg"),
+        ]
+    )
+    # f1.png is deleted; the next listing has only the jpg for seq 2.
+    touched = await store.apply(
+        [
+            created("lsstcam/2026-04-10/c/000001/a.png"),
+            created("lsstcam/2026-04-10/c/000002/f2.jpg"),
+        ]
+    )
+    assert touched == {("local", "lsstcam", "2026-04-10")}
+    ext = store.date_index("local", "lsstcam", "2026-04-10").extensions["c"]  # type: ignore[union-attr]
+    assert ext.for_seq(2) == "jpg"
+
+
+async def test_a_removed_file_does_not_claim_its_slot_from_a_created_one() -> None:
+    # Only a CREATED is ever recorded, so only a CREATED may stand for the
+    # slot: a REMOVED listed ahead of the file that replaced it must not
+    # shadow it.
+    store = EventStore()
+    await store.apply(
+        [
+            ObjectEvent(
+                ObjectKind.REMOVED, "local", "lsstcam/2026-04-10/c/000001/a.png"
+            ),
+            created("lsstcam/2026-04-10/c/000001/b.jpg"),
+        ]
+    )
+    idx = store.date_index("local", "lsstcam", "2026-04-10")
+    assert idx is not None
+    assert idx.channels["c"] == {1}
+
+
 async def test_metadata_publishes_only_when_its_etag_changes() -> None:
     bus = EventBus()
     store = EventStore(bus)
