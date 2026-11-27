@@ -69,10 +69,10 @@ def test_unknown_location_raises(locations: list[Location]) -> None:
 
 
 @mock_aws
-def test_poller_client_uses_tight_timeouts(locations: list[Location]) -> None:
-    # The poller runs on a ~1s cadence, so a hung connection must fail fast
-    # rather than block on botocore's 60s default. The interactive client keeps
-    # the more patient default retry policy for user requests.
+def test_clients_set_their_own_timeouts(locations: list[Location]) -> None:
+    # Neither client may wait on botocore's defaults (60s to connect, 60s a
+    # read, 4 attempts in all): the poller runs on a ~1s cadence, and an
+    # on-demand call holds a worker thread for as long as it waits.
     pool = S3ClientPool(locations)
     poller = pool.poller_client_for("local")
     default = pool.client_for("local")
@@ -84,11 +84,11 @@ def test_poller_client_uses_tight_timeouts(locations: list[Location]) -> None:
     assert pcfg.read_timeout == 10
     assert pcfg.retries["total_max_attempts"] == 2
 
-    # The default client is left on botocore's standard (patient) timeouts:
-    # the 60s default connect timeout and 3 retries (4 total attempts).
+    # The default client waits twice as long, with the same single retry.
     dcfg = default.meta.config
-    assert dcfg.connect_timeout == 60
-    assert dcfg.retries["total_max_attempts"] == 4
+    assert dcfg.connect_timeout == 10
+    assert dcfg.read_timeout == 20
+    assert dcfg.retries["total_max_attempts"] == 2
 
     pool.close()
 

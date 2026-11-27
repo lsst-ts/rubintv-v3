@@ -96,13 +96,16 @@ class S3ClientPool:
             raise KeyError(f"unknown location: {location_name}")
         session = boto3.session.Session(profile_name=location.profile)
         endpoint = location.endpoint or self._default_endpoint
-        # The poller runs on a ~1s cadence, so a hung connection must fail fast
-        # rather than block on botocore's 60s default connect timeout (×3
-        # retries = a minute-plus before a dead endpoint/tunnel surfaces as an
-        # error). Cap it tight: a 5s connect timeout with one retry (botocore
-        # ``max_attempts`` is the retry count -> 2 total attempts) means a dead
-        # endpoint raises in ~10s, not 60s+. The default (interactive) client
-        # keeps the standard, more patient retry policy for user requests.
+        # Neither client is left on botocore's defaults (60s to connect, 60s
+        # a read, and retries on top): the poller runs on a ~1s cadence, and
+        # an on-demand call holds a worker thread, and a person, for as long
+        # as it waits. botocore's ``max_attempts`` is the retry count, so 1
+        # is two attempts. An endpoint that can't be connected to raises in
+        # ~10s on the poller client and ~20s on the default one; one that
+        # connects and never answers, in ~20s and ~40s. The default client
+        # gets the longer waits because nothing asks again a second later.
+        # The read timeout is per socket read, not per object, so it doesn't
+        # cut a large or slow download short.
         if role == "poller":
             config = Config(
                 connect_timeout=5,
@@ -112,7 +115,9 @@ class S3ClientPool:
             )
         else:
             config = Config(
-                retries={"max_attempts": 3, "mode": "standard"},
+                connect_timeout=10,
+                read_timeout=20,
+                retries={"max_attempts": 1, "mode": "standard"},
                 max_pool_connections=32,
             )
         client = session.client(
