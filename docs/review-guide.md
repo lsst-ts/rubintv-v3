@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 448 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 452 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -410,8 +410,8 @@ Safe to skim.
   `460e78f`, `c25ba26`, `1d1dc6a`, `6c248f8`, `9573e19`, `ef192a7`,
   `121fbdd`, `5adc9cf`, `f75546a`, `ba7d6a6`, `88abcfc`, `22596bc`,
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
-  `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, and the commit
-  that noted the slot with two files.
+  `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`, and
+  the commit that noted the hung endpoint's fixes.
 
 ---
 
@@ -998,6 +998,7 @@ worker-thread pool, and the JSON endpoints' dependencies were sync
 too, so a page's data queued behind preview downloads. The previews
 were also full-size frames. Review `api/deps.py`, then
 `data/thumbs.py`, `proxy_thumbnail` in `api/proxy.py` and their tests.
+(Group 66 takes the proxy itself off the shared pool.)
 - `8e4ced1` Keep page data off the thread pool the image proxy fills:
   the shared dependencies (`get_app_state`, `get_models`,
   `get_location`, `get_camera`, `valid_date`) and the camera detail
@@ -1511,6 +1512,49 @@ page, start from `web/src/lib/pollStatus.ts`.
   the proxy's `_resolve_key` serves. The per-day slot, one per
   channel, is held the same way. No such directory is known in the
   live buckets; the case is cheap to close and loud if met
+
+### 66. A hung endpoint that holds only its own location's threads
+The same review timed a call on the interactive S3 client against an
+endpoint that accepts a connection and never answers: 246 s to fail,
+on botocore's default timeouts and three retries. The media proxy made
+those calls on FastAPI's shared pool of 40 worker threads, so a few
+tabs of one location's images could hold every thread for minutes,
+and with them the health endpoints, the JSON every page starts from
+and the SPA index, which is where the chart's readiness probe ends.
+Review `_build` in `s3/client.py`; then `s3/threads.py`; then
+`proxy_object`, `_open_frame` and `_stream_object` in `api/proxy.py`.
+The tests are `test_page_data_needs_no_worker_thread`,
+`test_media_proxy_needs_no_shared_worker_thread` and
+`test_proxy_reads_a_location_only_so_many_at_once` in
+`tests/test_api.py`, `test_spa_index_needs_no_worker_thread` in
+`tests/test_ops.py`, and `test_clients_set_their_own_timeouts` and the
+two `test_proxy_threads_` tests in `tests/test_s3_pool.py`.
+- `0ee1afc` Give the interactive S3 client its own timeouts and one
+  retry: 10 s to connect and 20 s a read, twice the poller's. The same
+  hung endpoint now fails in about 40 s, and one that can't be
+  connected to in about 20 s. The read timeout is per socket read, so
+  a large or slow download is not cut short
+- `41ed5d7` Answer the probes, the index and the bootstrap JSON without
+  a worker thread. `/api/health/live` and `/ready`, `/api/config`,
+  `/api/subapps`, `/api/locations`, the event-by-key lookup and both
+  SPA handlers are async: none of them blocks. The catch-all's look
+  for a real file in the build stays on the loop, a stat or two of the
+  image's own disk
+- `2c7bc33` Read proxied media on each location's own threads. The
+  proxy's two handlers are async and make their S3 calls (opening the
+  object, each read of the streamed body, closing it) through
+  `ProxyThreads`, which allows a location 16 at once and makes the
+  rest wait without a thread. The shared pool is left to the sync
+  admin routes and static files, which never wait on S3, and one
+  location's endpoint no longer delays another's media. Against a
+  local server whose bucket's GETs hang, 60 image requests left 16
+  calls waiting while the index, a bundle, a logo, the health
+  endpoints and an admin route each answered in under 10 ms; a 50 MiB
+  movie still streams in 0.2 s. Left as they are: metadata and
+  night-report fetches share the default thread pool with the
+  poller's listings (group 65), now for 40 s at most a call; and a
+  timeout raised to the proxy before its first byte is a 500, not a
+  502
 
 ---
 
