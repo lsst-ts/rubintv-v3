@@ -232,13 +232,13 @@ class CacheUsageResponse(BaseModel):
 
 
 @router.get("/live", response_model=LiveResponse)
-def live() -> LiveResponse:
+async def live() -> LiveResponse:
     """Liveness: the process is running."""
     return LiveResponse(status="ok", version=__version__)
 
 
 @router.get("/ready", response_model=ReadyResponse)
-def ready(
+async def ready(
     response: Response, state: AppState = Depends(get_app_state)
 ) -> ReadyResponse:
     """Readiness: the app is ready to serve traffic."""

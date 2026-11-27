@@ -365,13 +365,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     mounted = mount_subapps(app, settings)
     app.state.subapps = mounted
 
+    # These two are ``async``, like the rest of what a page fetches on
+    # arrival, so they never wait for a worker thread.
     @app.get(f"{prefix}/api/subapps", tags=["subapps"])
-    def list_subapps() -> dict[str, list[str]]:
+    async def list_subapps() -> dict[str, list[str]]:
         """Mounted sub-app paths, for the frontend nav."""
         return {"mounted": app.state.subapps}
 
     @app.get(f"{prefix}/api/config", tags=["config"])
-    def app_config() -> dict[str, str]:
+    async def app_config() -> dict[str, str]:
         """Deployment bootstrap the SPA reads at startup.
 
         ``site`` is the deployment site name (``RAPID_ANALYSIS_LOCATION``:

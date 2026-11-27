@@ -64,7 +64,9 @@ router = APIRouter()
 
 
 @router.get("/locations", response_model=list[LocationSummary])
-def list_locations(models: Models = Depends(get_models)) -> list[LocationSummary]:
+async def list_locations(
+    models: Models = Depends(get_models),
+) -> list[LocationSummary]:
     return [
         LocationSummary(
             name=loc.name,
@@ -345,7 +347,7 @@ async def get_metadata_changes(
 
 
 @router.get("/locations/{location}/cameras/{camera}/events", response_model=EventOut)
-def get_event_by_key(
+async def get_event_by_key(
     key: str,
     camera: Camera = Depends(get_camera),
 ) -> EventOut:
