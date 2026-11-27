@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 446 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 448 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -410,8 +410,8 @@ Safe to skim.
   `460e78f`, `c25ba26`, `1d1dc6a`, `6c248f8`, `9573e19`, `ef192a7`,
   `121fbdd`, `5adc9cf`, `f75546a`, `ba7d6a6`, `88abcfc`, `22596bc`,
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
-  `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, and the commit that noted
-  the cache volume's check and sizing.
+  `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, and the commit
+  that noted the slot with two files.
 
 ---
 
@@ -1498,6 +1498,19 @@ page, start from `web/src/lib/pollStatus.ts`.
   the header. With no location in view the loading pill reads "Refresh
   stalled" only once none of the locations still loading can reach its
   bucket. A server that reports no `locations` is read by its summary
+- `5f68ce7` (later) Let the first file listed for a slot stand for it.
+  The same review put two files of different types in one seq
+  directory and found the re-applied listing published every time:
+  the index holds one extension per (channel, seq), each file recorded
+  its own, and `ExtInfo.record` counted the swap back and forth as two
+  changes. On the current day that is a `channelData` a second, with
+  every tab on the camera refetching the date. In `EventStore.apply`
+  the first object created for a slot in a batch now stands for it
+  (`claimed`; `_classify` names the slot) and the rest are passed
+  over. Listings are in sorted key order, so the one kept is the one
+  the proxy's `_resolve_key` serves. The per-day slot, one per
+  channel, is held the same way. No such directory is known in the
+  live buckets; the case is cheap to close and loud if met
 
 ---
 
