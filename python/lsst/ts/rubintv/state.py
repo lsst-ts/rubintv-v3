@@ -47,6 +47,7 @@ from lsst.ts.rubintv.data.nightreport import NightReportFetcher
 from lsst.ts.rubintv.data.store import EventStore
 from lsst.ts.rubintv.data.thumbs import ThumbnailCache
 from lsst.ts.rubintv.s3.client import S3ClientPool
+from lsst.ts.rubintv.s3.threads import ProxyThreads
 from lsst.ts.rubintv.ws.handler import WsService
 
 
@@ -120,6 +121,8 @@ class AppState:
     (the poll engine owns it; this reads it)."""
     cache_inspector: CacheInspector = field(default_factory=CacheInspector)
     """Looks over the cache dir for the Status page."""
+    proxy_threads: ProxyThreads = field(default_factory=ProxyThreads)
+    """Runs the media proxy's S3 reads, a set of threads per location."""
     camera_status: Callable[[], dict[tuple[str, str], CameraScanState]] = field(
         default=dict
     )

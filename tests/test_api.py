@@ -27,16 +27,20 @@ import gzip
 import io
 import json
 import subprocess
+import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import anyio.to_thread
 import boto3
 import pytest
 from botocore.exceptions import EndpointConnectionError
 from fastapi.testclient import TestClient
 from lsst.ts.rubintv.app import create_app
 from lsst.ts.rubintv.config.settings import Settings
+from lsst.ts.rubintv.s3.threads import ProxyThreads
 from moto import mock_aws
 
 from tests.conftest import TEST_BUCKET, PrefixedTestClient
@@ -598,12 +602,11 @@ def test_impossible_date_422(seeded_client: TestClient) -> None:
 def test_page_data_needs_no_worker_thread(
     seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The media proxy streams S3 objects on Starlette's shared worker-thread
-    # pool, so a grid of slow previews can fill it. The JSON a page needs on
-    # arrival must not queue behind them, nor may the health endpoints: these
-    # endpoints *and* their dependencies are async, so FastAPI never hands
-    # them to that pool. Make the pool unusable and check every one still
-    # answers.
+    # FastAPI runs a sync handler or dependency on Starlette's shared
+    # worker-thread pool, which slow work can fill. The JSON a page needs on
+    # arrival must not wait for one of its threads, nor may the health
+    # endpoints: these endpoints *and* their dependencies are async. Make the
+    # pool unusable and check every one still answers.
     def no_threads(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("handed to the worker-thread pool")
 
@@ -626,9 +629,101 @@ def test_page_data_needs_no_worker_thread(
     ]:
         assert seeded_client.get(path).status_code == 200, path
 
-    # The guard bites: the proxy is sync by design (blocking S3 reads).
+    # The guard bites: the admin routes are sync.
     with pytest.raises(AssertionError, match="worker-thread pool"):
-        seeded_client.get(f"{base}/channels/witness_detector/{DATE}/000001/a.png")
+        seeded_client.get("/api/locations/test/admin/controls")
+
+
+def test_media_proxy_needs_no_shared_worker_thread(
+    seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The proxy's S3 reads block, so they need threads, but a hung endpoint
+    # must not take the shared pool's with it: every call, the reads of a
+    # streamed body and its close included, runs on the location's own
+    # (``ProxyThreads``). Refuse the shared pool and check the proxy's
+    # answers still come back.
+    real_run_sync = anyio.to_thread.run_sync
+
+    async def own_threads_only(
+        func: Any, *args: Any, limiter: Any = None, **kwargs: Any
+    ) -> Any:
+        assert limiter is not None, "handed to the shared worker-thread pool"
+        return await real_run_sync(func, *args, limiter=limiter, **kwargs)
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", own_threads_only)
+
+    base = "/api/locations/test/cameras/lsstcam"
+    frame = f"{base}/channels/witness_detector/{DATE}/000001/a.png"
+    resp = seeded_client.get(frame)
+    assert (resp.status_code, resp.content) == (200, b"x")
+    # Resolved by listing (no extension), a range, and a revalidation.
+    assert seeded_client.get(frame.removesuffix(".png")).content == b"x"
+    assert seeded_client.get(frame, headers={"Range": "bytes=0-0"}).status_code == 206
+    revalidated = seeded_client.get(
+        frame, headers={"If-None-Match": resp.headers["etag"]}
+    )
+    assert revalidated.status_code == 304
+    assert (
+        seeded_client.get(
+            f"{base}/channels/witness_detector/{DATE}/000009/a.png"
+        ).status_code
+        == 404
+    )
+    plot = seeded_client.get(
+        f"{base}/nightly-summary/{DATE}/plot/Coverage/elana_coverage.png"
+    )
+    assert (plot.status_code, plot.content) == (200, b"x")
+
+    # The guard bites: the admin routes are sync, so they use the shared pool.
+    with pytest.raises(AssertionError, match="shared worker-thread pool"):
+        seeded_client.get("/api/locations/test/admin/controls")
+
+
+def test_proxy_reads_a_location_only_so_many_at_once(
+    seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A location's S3 calls wait their turn for its own threads, so however
+    # many images are asked of an endpoint that has hung, only its allowance
+    # of threads waits on it, and what uses the shared pool is answered.
+    state = seeded_client.app.state.app_state  # type: ignore[attr-defined]
+    state.proxy_threads = ProxyThreads(per_location=2)
+    client = state.s3.client_for("test")
+    real_get = client.get_object
+    answer = threading.Event()
+    lock = threading.Lock()
+    waiting = 0
+    most = 0
+
+    def _get(**kwargs: Any) -> Any:
+        nonlocal waiting, most
+        with lock:
+            waiting += 1
+            most = max(most, waiting)
+        answer.wait(60)
+        with lock:
+            waiting -= 1
+        return real_get(**kwargs)
+
+    monkeypatch.setattr(client, "get_object", _get)
+
+    frame = (
+        f"/api/locations/test/cameras/lsstcam/channels/witness_detector/{DATE}"
+        "/000001/a.png"
+    )
+    with ThreadPoolExecutor(max_workers=5) as browser:
+        asked = [browser.submit(seeded_client.get, frame) for _ in range(5)]
+        try:
+            deadline = time.monotonic() + 30
+            while waiting < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert waiting == 2
+            # Sync routes, on the shared pool, are answered meanwhile.
+            controls = seeded_client.get("/api/locations/test/admin/controls")
+            assert controls.status_code == 200
+        finally:
+            answer.set()
+        assert [f.result().status_code for f in asked] == [200] * 5
+    assert most == 2
 
 
 def test_night_report(seeded_client: TestClient) -> None:
