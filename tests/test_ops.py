@@ -67,7 +67,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message
 
-from tests.conftest import CONFIG_PATH, TEST_BUCKET, PrefixedTestClient
+from tests.conftest import CONFIG_PATH, TEST_BUCKET, TEST_PREFIX, PrefixedTestClient
 
 
 @contextmanager
@@ -557,6 +557,30 @@ def test_spa_served_with_catch_all(tmp_path: Path) -> None:
             "http://testserver/summit/lsstcam", follow_redirects=False
         )
         assert off_prefix.status_code == 404
+
+
+def test_spa_index_needs_no_worker_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every page load needs the index, and the chart's readiness probe ends
+    # at it (bare "/" redirects into the prefix), so it must not queue on the
+    # worker-thread pool the media proxy fills (see test_api).
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><div id=root></div>")
+
+    def no_threads(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("handed to the worker-thread pool")
+
+    with run_app(spa_dist=dist) as client:
+        monkeypatch.setattr("fastapi.routing.run_in_threadpool", no_threads)
+        probe = client.get("http://testserver/")
+        assert probe.status_code == 200
+        assert probe.url.path == f"{TEST_PREFIX}/"
+        assert "id=root" in probe.text
+        # The bare prefix, and a deep link.
+        assert "id=root" in client.get(f"http://testserver{TEST_PREFIX}").text
+        assert "id=root" in client.get("/summit/lsstcam").text
 
 
 def test_spa_serves_public_assets_from_dist_root(tmp_path: Path) -> None:

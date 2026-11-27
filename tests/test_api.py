@@ -600,9 +600,10 @@ def test_page_data_needs_no_worker_thread(
 ) -> None:
     # The media proxy streams S3 objects on Starlette's shared worker-thread
     # pool, so a grid of slow previews can fill it. The JSON a page needs on
-    # arrival must not queue behind them: its endpoints *and* their
-    # dependencies are async, so FastAPI never hands them to that pool.
-    # Make the pool unusable and check every one still answers.
+    # arrival must not queue behind them, nor may the health endpoints: these
+    # endpoints *and* their dependencies are async, so FastAPI never hands
+    # them to that pool. Make the pool unusable and check every one still
+    # answers.
     def no_threads(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("handed to the worker-thread pool")
 
@@ -611,6 +612,11 @@ def test_page_data_needs_no_worker_thread(
 
     base = "/api/locations/test/cameras/lsstcam"
     for path in [
+        "/api/health/live",
+        "/api/health/ready",
+        "/api/config",
+        "/api/subapps",
+        "/api/locations",
         "/api/locations/test",
         base,
         f"{base}/calendar",

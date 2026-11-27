@@ -120,14 +120,21 @@ def mount_spa(
 
     # A visit to the bare prefix (e.g. /rubintv) must also serve the SPA; the
     # catch-all below only matches paths *under* the prefix.
+    #
+    # Both handlers are ``async`` so the index never waits for a worker
+    # thread (FastAPI runs a sync handler on a shared pool, which slow work
+    # can fill): every page load needs it, and the chart's readiness probe
+    # ends at it (the kubelet follows the redirect from bare "/"). The
+    # catch-all's look for a real file is a stat or two of the image's own
+    # disk.
     if prefix:
 
         @app.get(prefix, include_in_schema=False)
-        def spa_root() -> HTMLResponse:
+        async def spa_root() -> HTMLResponse:
             return _index_response()
 
     @app.get(f"{prefix}/{{full_path:path}}", include_in_schema=False)
-    def spa_catch_all(full_path: str) -> Response:
+    async def spa_catch_all(full_path: str) -> Response:
         # API/WS/sub-app routes are registered before this and take
         # precedence; anything reaching here that looks like an API call is
         # a genuine 404, not an SPA route. full_path is relative to the prefix,
