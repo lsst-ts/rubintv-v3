@@ -335,8 +335,8 @@ def test_thumbnail_sends_the_browser_to_a_frame_it_cant_read(
 def test_thumbnail_needs_no_worker_thread(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Like the page data (see test_api), a thumbnail must not queue on the
-    # worker-thread pool the full-size proxy fills.
+    # Like the page data (see test_api), a thumbnail must not wait for one of
+    # the shared pool's worker threads.
     def no_threads(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("handed to the worker-thread pool")
 

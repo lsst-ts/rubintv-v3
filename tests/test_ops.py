@@ -563,8 +563,8 @@ def test_spa_index_needs_no_worker_thread(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Every page load needs the index, and the chart's readiness probe ends
-    # at it (bare "/" redirects into the prefix), so it must not queue on the
-    # worker-thread pool the media proxy fills (see test_api).
+    # at it (bare "/" redirects into the prefix), so it must not wait for one
+    # of the shared pool's worker threads (see test_api).
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "index.html").write_text("<!doctype html><div id=root></div>")

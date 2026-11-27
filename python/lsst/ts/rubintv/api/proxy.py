@@ -31,6 +31,11 @@ date and seq for the user.
 Caching uses ETag revalidation (honour ``If-None-Match`` -> 304) rather
 than ``immutable``, since even historical images can theoretically be
 replaced. Range requests are passed through for video scrubbing.
+
+The handlers are async and make their blocking S3 calls, the reads of a
+streamed body included, on the location's own threads (``ProxyThreads``):
+a location whose endpoint hangs can't take the threads the rest of the
+app, or another location's media, needs.
 """
 
 from __future__ import annotations
@@ -53,6 +58,7 @@ from lsst.ts.rubintv.config.models import Camera, Location
 from lsst.ts.rubintv.data.thumbs import IMAGE_EXTS, NotAnImage
 from lsst.ts.rubintv.logging import get_logger
 from lsst.ts.rubintv.middleware import ResponseAborted
+from lsst.ts.rubintv.s3.threads import ProxyThreads
 from lsst.ts.rubintv.state import AppState
 from starlette.background import BackgroundTask
 
@@ -78,7 +84,7 @@ class ConditionalArgs(TypedDict, total=False):
 @router.get(
     "/locations/{location}/cameras/{camera}/channels/{channel}/{date}/{seq}/{filename}"
 )
-def proxy_object(
+async def proxy_object(
     request: Request,
     channel: str,
     seq: str,
@@ -109,39 +115,39 @@ def proxy_object(
         conditional["Range"] = range_header
 
     ext = filename.rsplit(".", 1)[-1] if "." in filename else None
-    obj: GetObjectResult | None = None
-    key: str | None = None
-    if ext is not None:
-        # Try the convention key directly (the common case): no LIST.
-        key = _convention_key(prefix, camera, channel, date, seq, ext)
-        result = _get_object(client, bucket, key, conditional)
-        if isinstance(result, Response):
-            return result  # 304 Not Modified
-        obj = result  # None on a miss -> fall through to listing
-
-    if obj is None:
-        # Convention miss (or no extension supplied): resolve by listing.
-        key = _resolve_key(client, bucket, prefix)
-        if key is None:
-            log.info("proxy.miss", location=location.name, prefix=prefix)
-            raise HTTPException(
-                status.HTTP_404_NOT_FOUND, f"no object under prefix: {prefix}"
-            )
-        result = _get_object(client, bucket, key, conditional)
-        if isinstance(result, Response):
-            return result  # 304 Not Modified
-        if result is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no object: {key}")
-        obj = result
+    # The convention key (the common case) needs no LIST; with no extension
+    # in the URL there is none to try.
+    convention = (
+        _convention_key(prefix, camera, channel, date, seq, ext)
+        if ext is not None
+        else None
+    )
+    threads = state.proxy_threads
+    opened = await threads.run(
+        location.name, _open_frame, client, bucket, prefix, convention, conditional
+    )
+    if isinstance(opened, Response):
+        return opened  # 304 Not Modified, or 416
+    if opened is None:
+        log.info("proxy.miss", location=location.name, prefix=prefix)
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"no object under prefix: {prefix}"
+        )
+    key, obj = opened
 
     # Build a stable download name so files saved by the browser identify
     # camera/channel/date/seq (e.g. allsky_stills_2026-05-28_000966.jpg).
-    # key is set wherever obj is (fast-path convention key, or the listed key).
-    assert key is not None
     out_ext = ext if ext is not None else key.rsplit(".", 1)[-1]
     download_name = f"{camera.name}_{channel}_{date}_{seq}.{out_ext}"
     return _stream_object(
-        client, bucket, key, obj, download_name, range_header is not None
+        threads,
+        location.name,
+        client,
+        bucket,
+        key,
+        obj,
+        download_name,
+        range_header is not None,
     )
 
 
@@ -207,7 +213,7 @@ async def proxy_thumbnail(
     "/locations/{location}/cameras/{camera}/nightly-summary/{date}"
     "/plot/{group}/{filename}"
 )
-def proxy_night_report_plot(
+async def proxy_night_report_plot(
     group: str,
     filename: str,
     date: str = Depends(valid_date),
@@ -236,14 +242,24 @@ def proxy_night_report_plot(
     if range_header is not None:
         conditional["Range"] = range_header
 
-    result = _get_object(client, bucket, key, conditional)
+    threads = state.proxy_threads
+    result = await threads.run(
+        location.name, _get_object, client, bucket, key, conditional
+    )
     if isinstance(result, Response):
         return result  # 304 Not Modified
     if result is None:
         log.info("proxy.nr_plot.miss", location=location.name, key=key)
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no object: {key}")
     return _stream_object(
-        client, bucket, key, result, filename, range_header is not None
+        threads,
+        location.name,
+        client,
+        bucket,
+        key,
+        result,
+        filename,
+        range_header is not None,
     )
 
 
@@ -266,6 +282,8 @@ def _media_type_for(obj: GetObjectResult, download_name: str) -> str:
 
 
 def _stream_object(
+    threads: ProxyThreads,
+    location: str,
     client: S3Client,
     bucket: str,
     key: str,
@@ -275,6 +293,7 @@ def _stream_object(
 ) -> StreamingResponse:
     """Stream a fetched S3 object to the browser with caching headers.
 
+    The body is read, and closed, on the location's ``threads``.
     ``download_name`` is offered via ``Content-Disposition`` so saved files
     have a meaningful name. The status is 206 only when S3 actually honoured
     the range (it returned a ``ContentRange``); a request that carried a Range
@@ -298,7 +317,7 @@ def _stream_object(
     )
     body = obj["Body"]
     return StreamingResponse(
-        _iter_body(client, bucket, key, obj),
+        threads.iterate(location, _iter_body(client, bucket, key, obj)),
         status_code=status_code,
         media_type=_media_type_for(obj, download_name),
         headers=headers,
@@ -309,7 +328,7 @@ def _stream_object(
         # interactive metadata fetches) until GC finalises it, so heavy
         # scrubbing can transiently exhaust it. (_iter_body also closes it,
         # and any resumed body, however its iteration ends.)
-        background=BackgroundTask(body.close),
+        background=BackgroundTask(threads.run, location, body.close),
     )
 
 
@@ -421,6 +440,42 @@ def _get_object(
             # a proper 416 lets the client re-request, unlike an opaque 502.
             return Response(status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "upstream S3 error") from exc
+
+
+def _open_frame(
+    client: S3Client,
+    bucket: str,
+    prefix: str,
+    convention: str | None,
+    conditional: ConditionalArgs,
+) -> tuple[str, GetObjectResult] | Response | None:
+    """Open a frame: at its ``convention`` key, else the one listed.
+
+    Blocking (up to a GET, a LIST and a GET), so it runs on the location's
+    threads. Returns the key found and its object; a 304 or 416
+    ``Response`` from the GET of either key; or ``None`` when nothing is
+    listed under ``prefix``.
+
+    Raises:
+        HTTPException: 404 if the listed key is gone by the time it is
+            fetched; 502 on any other S3 error.
+    """
+    if convention is not None:
+        result = _get_object(client, bucket, convention, conditional)
+        if isinstance(result, Response):
+            return result
+        if result is not None:
+            return convention, result
+    # Convention miss (or no extension supplied): resolve by listing.
+    key = _resolve_key(client, bucket, prefix)
+    if key is None:
+        return None
+    result = _get_object(client, bucket, key, conditional)
+    if isinstance(result, Response):
+        return result
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no object: {key}")
+    return key, result
 
 
 def _resolve_key(client: S3Client, bucket: str, prefix: str) -> str | None:

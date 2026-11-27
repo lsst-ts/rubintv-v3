@@ -28,10 +28,14 @@ Phase 2.
 
 from __future__ import annotations
 
+import asyncio
+import threading
+
 import boto3
 import pytest
 from lsst.ts.rubintv.config.models import Location
 from lsst.ts.rubintv.s3.client import S3ClientPool
+from lsst.ts.rubintv.s3.threads import ProxyThreads
 from moto import mock_aws
 
 
@@ -133,3 +137,33 @@ async def test_warm_up_builds_only_the_clients_still_missing(
         await pool.warm_up()
         assert pool.poller_client_for("local") is poller
         pool.close()
+
+
+async def test_proxy_threads_keep_one_locations_calls_from_anothers() -> None:
+    # Each location has its own allowance: with "a"'s in use by a call that
+    # doesn't return, a second call for "a" waits and one for "b" runs.
+    threads = ProxyThreads(per_location=1)
+    started = threading.Event()
+    answer = threading.Event()
+
+    def hung() -> str:
+        started.set()
+        answer.wait(60)
+        return "first"
+
+    first = asyncio.ensure_future(threads.run("a", hung))
+    try:
+        assert await asyncio.to_thread(started.wait, 30)
+        second = asyncio.ensure_future(threads.run("a", lambda: "second"))
+        assert await threads.run("b", lambda: "other") == "other"
+        assert not second.done()
+    finally:
+        answer.set()
+    assert await first == "first"
+    assert await second == "second"
+
+
+async def test_proxy_threads_iterate_reads_every_chunk() -> None:
+    threads = ProxyThreads()
+    chunks = [chunk async for chunk in threads.iterate("a", iter([b"ab", b"c"]))]
+    assert chunks == [b"ab", b"c"]
