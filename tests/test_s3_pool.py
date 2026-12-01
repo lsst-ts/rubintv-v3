@@ -21,22 +21,28 @@
 
 """S3 client pool against a moto-mocked S3.
 
-Phase 1 only needs to prove the pool creates and reuses a client per
-location and rejects unknown locations. Real listing/parsing arrives in
-Phase 2.
+The pool creates and reuses a client per location, rejects unknown
+locations, and carries a location whose clients can't be built without
+letting it stop the others.
 """
 
 from __future__ import annotations
 
 import asyncio
 import threading
+from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import ProfileNotFound
 from lsst.ts.rubintv.config.models import Location
-from lsst.ts.rubintv.s3.client import S3ClientPool
+from lsst.ts.rubintv.s3 import client as client_mod
+from lsst.ts.rubintv.s3.client import S3ClientPool, S3Unavailable
 from lsst.ts.rubintv.s3.threads import ProxyThreads
 from moto import mock_aws
+
+# No AWS config declares this, so a session for it can't be built.
+NO_PROFILE = "rubintv-test-no-such-profile"
 
 
 @pytest.fixture
@@ -167,3 +173,102 @@ async def test_proxy_threads_iterate_reads_every_chunk() -> None:
     threads = ProxyThreads()
     chunks = [chunk async for chunk in threads.iterate("a", iter([b"ab", b"c"]))]
     assert chunks == [b"ab", b"c"]
+
+
+def _pair() -> list[Location]:
+    return [
+        Location(name="good", title="Good", bucket="b"),
+        Location(name="bad", title="Bad", bucket="b", profile=NO_PROFILE),
+    ]
+
+
+class _Log:
+    """Stands in for the pool's logger: records (level, event, fields)."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str, dict[str, object]]] = []
+
+    def __getattr__(self, level: str) -> Any:
+        def record(event: str, **fields: object) -> None:
+            self.events.append((level, event, fields))
+
+        return record
+
+
+async def test_a_location_that_cannot_be_built_leaves_the_others() -> None:
+    # One profile missing from the deployment's AWS config used to stop the
+    # whole app at startup. It costs that location: the rest are built, and
+    # asking for the missing one's client says it is unavailable.
+    with mock_aws():
+        pool = S3ClientPool(_pair())
+        await pool.warm_up()
+        assert pool.unavailable() == ["bad"]
+        assert pool.client_for("good") is pool.client_for("good")
+        assert pool.poller_client_for("good") is not pool.client_for("good")
+        for ask in (pool.client_for, pool.poller_client_for):
+            with pytest.raises(S3Unavailable) as raised:
+                ask("bad")
+            assert raised.value.location == "bad"
+            # The cause is kept for the log; the message, which reaches the
+            # browser, doesn't name the profile.
+            assert isinstance(raised.value.__cause__, ProfileNotFound)
+            assert NO_PROFILE not in str(raised.value)
+        pool.close()
+
+
+async def test_warm_up_fails_when_no_location_can_be_built() -> None:
+    # With nothing to serve, a start that fails says so more plainly than a
+    # running app with every page empty.
+    pool = S3ClientPool(
+        [
+            Location(name="a", title="A", bucket="b", profile=NO_PROFILE),
+            Location(name="b", title="B", bucket="b", profile=NO_PROFILE),
+        ]
+    )
+    with pytest.raises(S3Unavailable) as raised:
+        await pool.warm_up()
+    assert isinstance(raised.value.__cause__, ProfileNotFound)
+
+
+@mock_aws
+def test_a_failed_build_is_tried_again_only_after_a_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A broken location's poll asks for its client every second. The build
+    # isn't run for each ask; it is run again once the wait is over, so a
+    # corrected profile is picked up without a restart.
+    log = _Log()
+    monkeypatch.setattr(client_mod, "log", log)
+    pool = S3ClientPool(_pair())
+    real_build = pool._build
+    builds: list[str] = []
+    mended = False
+
+    def build(location_name: str, *, role: str) -> Any:
+        builds.append(location_name)
+        if location_name == "bad" and mended:
+            return real_build("good", role=role)
+        return real_build(location_name, role=role)
+
+    monkeypatch.setattr(pool, "_build", build)
+
+    for _ in range(3):
+        with pytest.raises(S3Unavailable):
+            pool.client_for("bad")
+    assert builds == ["bad"]
+
+    monkeypatch.setattr(client_mod, "_REBUILD_SECONDS", 0.0)  # the wait is over
+    with pytest.raises(S3Unavailable):
+        pool.client_for("bad")
+    assert builds == ["bad", "bad"]
+    # Logged as the trouble began, and not again for the same trouble.
+    errors = [fields for _, event, fields in log.events if event == "s3.client.error"]
+    assert len(errors) == 1
+    assert errors[0]["location"] == "bad"
+    assert NO_PROFILE in str(errors[0]["error"])
+
+    mended = True
+    client = pool.client_for("bad")
+    assert pool.client_for("bad") is client
+    assert pool.unavailable() == []
+    pool.close()
