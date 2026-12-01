@@ -117,9 +117,11 @@ size and how long the download and the parse each took, and
 `metadata.compress` how long it then took to compress.
 
 **Images don't load, or stop part way.** `proxy.miss` is an image
-requested that isn't in the bucket; `proxy.stream.broken` is a download that
-failed mid-way and couldn't be resumed (`proxy.stream.resume` is one that
-was). The location and Channels cards show thumbnails: `thumbs.miss` and
+requested that isn't in the bucket; `proxy.s3.failed` is one S3 refused,
+or didn't answer in time, and says which (the request is answered 502 or
+504); `proxy.stream.broken` is a download that failed mid-way and couldn't
+be resumed (`proxy.stream.resume` is one that was). The location and
+Channels cards show thumbnails: `thumbs.miss` and
 `thumbs.unreadable` are their equivalents, and `thumbs.built` says how long
 each took to fetch and shrink.
 
@@ -272,6 +274,7 @@ unreadable", "Cache not writable", "Cache not responding").
 |---|---|---|
 | `proxy.miss` | info | A requested image wasn't found, by its expected name or by listing its `prefix`; answered 404. |
 | `proxy.nr_plot.miss` | info | A requested night-report plot wasn't in the bucket; answered 404. |
+| `proxy.s3.failed` | warning | An S3 call for an image, a thumbnail or a night-report plot failed before any of it was sent: `call` (`get_object`, `list_objects_v2`, or `read` of a thumbnail's frame), `bucket`, `key` (the prefix, for a listing), `error` (S3's own code, such as `AccessDenied` or `SlowDown`, or the exception's type when S3 didn't answer, such as `ReadTimeoutError` or `EndpointConnectionError`), `detail` and the `status` answered: 504 for a timeout, otherwise 502. One line per request, so many at once for one bucket point at its endpoint; if it is down, that location's poll is failing too (`poll.current.error`). |
 | `proxy.stream.resume` | info | A download broke mid-way and was resumed from `offset`. |
 | `proxy.stream.broken` | warning | A download broke mid-way and couldn't be resumed (too many retries, or the object changed since it began); the browser's download is cut short. |
 | `thumbs.built` | info | A card's thumbnail was made from a frame (`location`, `camera`, `channel`, `date`, `seq`): `bytes` shrunk to `thumb_bytes`, taking `fetch_ms` to get from S3 and `shrink_ms` to resize. Once per frame; later requests are served from memory. |

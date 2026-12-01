@@ -36,7 +36,12 @@ from typing import Any
 import anyio.to_thread
 import boto3
 import pytest
-from botocore.exceptions import EndpointConnectionError
+from botocore.exceptions import (
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    ReadTimeoutError,
+)
 from fastapi.testclient import TestClient
 from lsst.ts.rubintv.app import create_app
 from lsst.ts.rubintv.config.settings import Settings
@@ -1422,24 +1427,117 @@ def test_admin_action_503_when_redis_drops_mid_request(
     assert resp.status_code == 503
 
 
-def test_proxy_502_on_upstream_error(
-    seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from botocore.exceptions import ClientError
+def _record_proxy_log(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Capture the proxy module's log calls, each as its fields and event."""
+    from lsst.ts.rubintv.api import proxy
 
+    logged: list[dict[str, Any]] = []
+
+    class Recorder:
+        def __getattr__(self, level: str) -> object:
+            return lambda event, **f: logged.append({"event": event, **f})
+
+    monkeypatch.setattr(proxy, "log", Recorder())
+    return logged
+
+
+_S3_ENDPOINT = "https://s3.example"
+
+
+@pytest.mark.parametrize(
+    ("failure", "answer", "error"),
+    [
+        # S3 answered with an error: 502, and its code is logged.
+        (
+            ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject"),
+            502,
+            "AccessDenied",
+        ),
+        (ClientError({"Error": {"Code": "SlowDown"}}, "GetObject"), 502, "SlowDown"),
+        # It couldn't be reached at all.
+        (
+            EndpointConnectionError(endpoint_url=_S3_ENDPOINT),
+            502,
+            "EndpointConnectionError",
+        ),
+        # It didn't connect, or answer, in time.
+        (
+            ConnectTimeoutError(endpoint_url=_S3_ENDPOINT),
+            504,
+            "ConnectTimeoutError",
+        ),
+        (ReadTimeoutError(endpoint_url=_S3_ENDPOINT), 504, "ReadTimeoutError"),
+    ],
+)
+def test_proxy_answers_an_s3_failure_as_a_gateway_error(
+    seeded_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    answer: int,
+    error: str,
+) -> None:
+    # A GET that fails is the bucket's fault, not the app's: 502, or 504 for
+    # a timeout, with one warning line naming what S3 said. Uncaught, a
+    # timeout was a 500 and a traceback for every image on a page. (The
+    # test client would re-raise anything the handler let through.)
     # TestClient types .app as a bare ASGIApp; FastAPI's .state is real.
     state = seeded_client.app.state.app_state  # type: ignore[attr-defined]
     client = state.s3.client_for("test")
 
     def _boom(*_a: object, **_k: object) -> None:
-        raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+        raise failure
 
     monkeypatch.setattr(client, "get_object", _boom)
+    logged = _record_proxy_log(monkeypatch)
+    base = "/api/locations/test/cameras/lsstcam"
+    key = (
+        f"lsstcam/{DATE}/witness_detector/000001/"
+        f"lsstcam_witness_detector_{DATE}_000001.png"
+    )
+    resp = seeded_client.get(
+        f"{base}/channels/witness_detector/{DATE}/000001/image.png"
+    )
+    assert resp.status_code == answer
+    (line,) = logged
+    assert line["event"] == "proxy.s3.failed"
+    assert (line["call"], line["key"], line["bucket"]) == (
+        "get_object",
+        key,
+        TEST_BUCKET,
+    )
+    assert (line["error"], line["status"]) == (error, answer)
+
+    # A night-report plot is fetched the same way.
+    plot = seeded_client.get(
+        f"{base}/nightly-summary/{DATE}/plot/Coverage/elana_coverage.png"
+    )
+    assert plot.status_code == answer
+
+
+def test_proxy_answers_a_failed_listing_as_a_gateway_error(
+    seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The listing that finds a frame by its directory went uncaught
+    # whatever the failure.
+    state = seeded_client.app.state.app_state  # type: ignore[attr-defined]
+    client = state.s3.client_for("test")
+
+    def _boom(*_a: object, **_k: object) -> None:
+        raise ReadTimeoutError(endpoint_url=_S3_ENDPOINT)
+
+    monkeypatch.setattr(client, "list_objects_v2", _boom)
+    logged = _record_proxy_log(monkeypatch)
     resp = seeded_client.get(
         f"/api/locations/test/cameras/lsstcam/channels/witness_detector/"
-        f"{DATE}/000001/image.png"
+        f"{DATE}/000001/image"
     )
-    assert resp.status_code == 502
+    assert resp.status_code == 504
+    (line,) = logged
+    assert (line["call"], line["key"], line["error"]) == (
+        "list_objects_v2",
+        f"lsstcam/{DATE}/witness_detector/000001/",
+        "ReadTimeoutError",
+    )
 
 
 def test_metadata_revalidates_by_etag(seeded_client: TestClient) -> None:

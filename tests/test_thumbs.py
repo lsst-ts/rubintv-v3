@@ -31,6 +31,7 @@ from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
 from fastapi.testclient import TestClient
 from lsst.ts.rubintv.app import create_app
 from lsst.ts.rubintv.config.settings import Settings
@@ -330,6 +331,34 @@ def test_thumbnail_sends_the_browser_to_a_frame_it_cant_read(
     followed = client.get(thumb_url("000003"))
     assert followed.status_code == 200
     assert followed.content == b"x"  # the full frame, from the proxy
+
+
+def test_thumbnail_answers_an_s3_failure_as_a_gateway_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Like the full-size proxy: a GET that times out is a 504, and so is a
+    # body that stops arriving part way through the read.
+    s3 = client.app.state.app_state.s3.client_for("test")  # type: ignore[attr-defined]
+    real_get = s3.get_object
+
+    class StalledBody:
+        def read(self) -> bytes:
+            raise ReadTimeoutError(endpoint_url="https://s3.example")
+
+        def close(self) -> None:
+            pass
+
+    def stalls_mid_body(**kwargs: Any) -> Any:
+        return {**real_get(**kwargs), "Body": StalledBody()}
+
+    monkeypatch.setattr(s3, "get_object", stalls_mid_body)
+    assert client.get(thumb_url("000001")).status_code == 504
+
+    def times_out(**kwargs: Any) -> Any:
+        raise ConnectTimeoutError(endpoint_url="https://s3.example")
+
+    monkeypatch.setattr(s3, "get_object", times_out)
+    assert client.get(thumb_url("000001")).status_code == 504
 
 
 def test_thumbnail_needs_no_worker_thread(

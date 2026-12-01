@@ -44,7 +44,12 @@ import mimetypes
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, TypedDict
 
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    ConnectTimeoutError,
+    ReadTimeoutError,
+)
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from lsst.ts.rubintv.api.deps import (
@@ -422,14 +427,14 @@ def _get_object(
     Returns the object on success, ``None`` if the key is absent (caller may
     fall back to listing), or a 304 ``Response`` when the client's
     ``If-None-Match`` matched. An unsatisfiable Range maps to 416 (so a player
-    scrubbing past EOF gets a clamp signal, not a 502). Any other S3 error
-    becomes a 502.
+    scrubbing past EOF gets a clamp signal, not a 502). Any other failure
+    is logged and becomes a 502 or 504 (see ``_s3_failed``).
     """
     try:
         return client.get_object(Bucket=bucket, Key=key, **conditional)
     except client.exceptions.NoSuchKey:
         return None
-    except client.exceptions.ClientError as exc:
+    except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code")
         if code == "304":
             return Response(status_code=status.HTTP_304_NOT_MODIFIED)
@@ -439,7 +444,39 @@ def _get_object(
             # Range past EOF (e.g. the object was replaced by a shorter file):
             # a proper 416 lets the client re-request, unlike an opaque 502.
             return Response(status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE)
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "upstream S3 error") from exc
+        raise _s3_failed(exc, "get_object", bucket, key) from exc
+    except BotoCoreError as exc:
+        raise _s3_failed(exc, "get_object", bucket, key) from exc
+
+
+def _s3_failed(
+    exc: BotoCoreError | ClientError, call: str, bucket: str, key: str
+) -> HTTPException:
+    """Log an S3 call that failed, and return the error to answer with.
+
+    504 when S3 didn't connect or answer in time, else 502: the fault is
+    upstream either way, and without this the exception would reach no
+    handler and be a 500 with a traceback, once for every image on a page
+    while an endpoint is down. ``error`` is S3's own code where it gave one
+    (``SlowDown``, ``AccessDenied``), else the exception's type.
+    """
+    timed_out = isinstance(exc, ConnectTimeoutError | ReadTimeoutError)
+    answer = (
+        status.HTTP_504_GATEWAY_TIMEOUT if timed_out else status.HTTP_502_BAD_GATEWAY
+    )
+    error = type(exc).__name__
+    if isinstance(exc, ClientError):
+        error = exc.response.get("Error", {}).get("Code") or error
+    log.warning(
+        "proxy.s3.failed",
+        call=call,
+        bucket=bucket,
+        key=key,
+        error=error,
+        detail=str(exc),
+        status=answer,
+    )
+    return HTTPException(answer, "S3 timed out" if timed_out else "upstream S3 error")
 
 
 def _open_frame(
@@ -458,7 +495,7 @@ def _open_frame(
 
     Raises:
         HTTPException: 404 if the listed key is gone by the time it is
-            fetched; 502 on any other S3 error.
+            fetched; 502 or 504 on any other S3 failure.
     """
     if convention is not None:
         result = _get_object(client, bucket, convention, conditional)
@@ -484,7 +521,10 @@ def _resolve_key(client: S3Client, bucket: str, prefix: str) -> str | None:
     The seq directory should contain exactly one artifact; if S3 returns
     more (legacy data), the first is used.
     """
-    resp = client.list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=1)
+    try:
+        resp = client.list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=1)
+    except (BotoCoreError, ClientError) as exc:
+        raise _s3_failed(exc, "list_objects_v2", bucket, prefix) from exc
     contents = resp.get("Contents") or []
     if not contents:
         return None
@@ -527,17 +567,22 @@ def _read_frame(client: S3Client, bucket: str, prefix: str, key: str) -> bytes |
     """A whole frame: at ``key``, else the one listed under ``prefix``.
 
     ``None`` when neither is there. Unconditional GETs, so ``_get_object``
-    can't answer with a 304 or 416 here.
+    can't answer with a 304 or 416 here. A read that fails is a 502 or 504,
+    like the GET (see ``_s3_failed``).
     """
     obj = _get_object(client, bucket, key, {})
     if obj is None:
         listed = _resolve_key(client, bucket, prefix)
-        obj = None if listed is None else _get_object(client, bucket, listed, {})
+        if listed is not None:
+            key = listed
+            obj = _get_object(client, bucket, key, {})
     if obj is None:
         return None
     assert not isinstance(obj, Response)
     body = obj["Body"]
     try:
         return body.read()
+    except BotoCoreError as exc:
+        raise _s3_failed(exc, "read", bucket, key) from exc
     finally:
         body.close()
