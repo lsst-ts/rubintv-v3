@@ -35,13 +35,18 @@ channel data, its metadata.json) and the client fetches it over REST.
 
 A connection with nothing to carry is sent a heartbeat every
 ``HEARTBEAT_SECONDS``, so a page that hears nothing knows its socket is dead.
+
+A connection whose send queue fills is closed (see ``ConnectionManager``):
+the page reconnects and fetches everything again, which a message left out
+would never have told it to do.
 """
 
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import WebSocket, WebSocketDisconnect, status
 from lsst.ts.rubintv.data.controls import ControlStore, DetectorStore, RedisLink
 from lsst.ts.rubintv.data.events import StoreChange
 from lsst.ts.rubintv.data.store import EventStore
@@ -69,6 +74,13 @@ _CHANGE_TO_TOPIC = {
 # that died without closing looks the same as a quiet night; the page
 # reconnects once it has heard nothing for a little over two of these.
 HEARTBEAT_SECONDS = 20.0
+
+# The most the close of a connection whose queue overflowed is waited on. A
+# peer that isn't reading doesn't take the close frame either; uvicorn gives
+# up on it after timeouts of its own (30 s in all, measured) and aborts the
+# socket. This must outlast that: a close cut short at 5 s left the socket
+# open, behind what it still had to send, for as long as the peer lingered.
+_CLOSE_WAIT_SECONDS = 60.0
 
 
 class WsService:
@@ -156,10 +168,17 @@ class WsService:
     async def handle(self, socket: WebSocket) -> None:
         conn = await self.manager.connect(socket)
         sender = asyncio.create_task(self._send_loop(conn))
+        receiver = asyncio.create_task(self._recv_loop(conn))
+        overflowed = asyncio.create_task(conn.overflowed.wait())
         try:
-            await self._recv_loop(conn)
-        except WebSocketDisconnect:
-            pass
+            await asyncio.wait(
+                {receiver, overflowed}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if receiver.done():
+                with suppress(WebSocketDisconnect):
+                    receiver.result()
+            else:
+                await self._close_overflowed(conn, sender, receiver)
         finally:
             # Deregister before any await: if this task is being cancelled
             # (server shutdown, or a test client's close) every await below
@@ -167,8 +186,39 @@ class WsService:
             # — leaving a dead connection in the registry and no
             # ws.disconnect log line.
             self.manager.disconnect(conn)
-            sender.cancel()
-            await asyncio.gather(sender, return_exceptions=True)
+            tasks = (sender, receiver, overflowed)
+            for task in tasks:
+                task.cancel()
+            # ``wait``, not ``gather``: cancelled while it waits, ``gather``
+            # raises one of these tasks' own cancellations in place of this
+            # task's, and whatever cancelled the handler no longer knows
+            # the cancellation for its own.
+            await asyncio.wait(tasks)
+            for task in tasks:
+                if not task.cancelled():
+                    task.exception()  # seen, so not reported as unretrieved
+
+    async def _close_overflowed(
+        self, conn: Connection, *loops: asyncio.Task[None]
+    ) -> None:
+        """Close a connection whose queue filled, so its page reconnects.
+
+        Its loops are stopped first. The send loop may be parked on the very
+        send the peer isn't taking, and either may be part-way through a
+        frame the close would otherwise cut into. 1013 is "try again later".
+        """
+        for loop in loops:
+            loop.cancel()
+        await asyncio.wait(loops)
+        # The close can fail (the peer went meanwhile), and the wait is only
+        # a bound on a close that never returns.
+        with suppress(Exception):
+            await asyncio.wait_for(
+                conn.socket.close(
+                    code=status.WS_1013_TRY_AGAIN_LATER, reason="send queue full"
+                ),
+                _CLOSE_WAIT_SECONDS,
+            )
 
     async def _recv_loop(self, conn: Connection) -> None:
         while True:
@@ -222,7 +272,7 @@ class WsService:
         tab is correct without waiting for the next change.
         """
         if req.topic == "detectors":
-            self._queue(
+            self.manager.send_to(
                 conn,
                 ServerMessage(
                     type="detectorStatus",
@@ -231,7 +281,7 @@ class WsService:
             )
             return
         if req.topic == "admin":
-            self._queue(
+            self.manager.send_to(
                 conn,
                 ServerMessage(
                     type="controlReadback",
@@ -243,7 +293,7 @@ class WsService:
             # nightReport has no snapshot: its view loads over REST and the
             # topic only signals when to refetch.
             return
-        self._queue(
+        self.manager.send_to(
             conn,
             ServerMessage(
                 type="channelData",
@@ -252,10 +302,3 @@ class WsService:
                 data={"calendar": self._store.calendar(req.location, req.camera)},
             ),
         )
-
-    @staticmethod
-    def _queue(conn: Connection, msg: ServerMessage) -> None:
-        try:
-            conn.queue.put_nowait(msg)
-        except asyncio.QueueFull:  # pragma: no cover - fresh queue
-            pass
