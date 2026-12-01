@@ -24,17 +24,20 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 from typing import Any
 
 import boto3
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from lsst.ts.rubintv.app import create_app
 from lsst.ts.rubintv.config.settings import Settings
 from lsst.ts.rubintv.data.events import StoreChange
 from lsst.ts.rubintv.data.store import EventStore
 from lsst.ts.rubintv.ws import handler as handler_mod
+from lsst.ts.rubintv.ws import manager as manager_mod
 from lsst.ts.rubintv.ws.handler import WsService
 from lsst.ts.rubintv.ws.manager import Connection, ConnectionManager
 from lsst.ts.rubintv.ws.protocol import ServerMessage, SubscribeRequest
@@ -122,19 +125,50 @@ def test_manager_publish_skips_stale_connection_ids() -> None:
     mgr.publish_to_topic("camera|test|lsstcam", ServerMessage(type="channelData"))
 
 
-def test_manager_drops_message_for_slow_client() -> None:
-    # A full send queue means the client can't keep up: the message is dropped
-    # rather than blocking the publisher.
+def test_manager_drops_a_client_whose_queue_is_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A full send queue means the client isn't taking what it is sent. The
+    # publisher isn't made to wait, and the message isn't quietly left out
+    # either (the page would show what it had and never know): the
+    # connection is forgotten and flagged for its handler to close.
+    log = _LogRecorder()
+    monkeypatch.setattr(manager_mod, "log", log)
     mgr = ConnectionManager()
-    c1 = Connection(
-        id="1",
+    slow = Connection(
+        id="slow",
         socket=None,  # type: ignore[arg-type]
         queue=asyncio.Queue(maxsize=1),
     )
-    mgr.send_to(c1, ServerMessage(type="channelData"))
-    mgr.send_to(c1, ServerMessage(type="perDay"))  # dropped, no raise
-    assert c1.queue.qsize() == 1
-    assert c1.queue.get_nowait().type == "channelData"
+    fine = Connection(id="fine", socket=None)  # type: ignore[arg-type]
+    mgr._connections.update({"slow": slow, "fine": fine})  # noqa: SLF001
+    for conn in (slow, fine):
+        mgr.subscribe(conn, "camera|test|lsstcam")
+        mgr.subscribe(conn, "detectors||")
+
+    for kind in ("channelData", "perDay", "metadata"):
+        mgr.publish_to_topic("camera|test|lsstcam", ServerMessage(type=kind))
+
+    assert slow.overflowed.is_set()
+    assert not fine.overflowed.is_set()
+    assert fine.queue.qsize() == 3
+    # Forgotten everywhere, so nothing more is queued for it or logged of it.
+    assert mgr.connection_count == 1
+    assert mgr._by_topic == {  # noqa: SLF001
+        "camera|test|lsstcam": {"fine"},
+        "detectors||": {"fine"},
+    }
+    assert log.events == [("warning", "ws.client.slow"), ("info", "ws.disconnect")]
+    # A subscribe that was already on its way in doesn't bring it back, and
+    # the snapshot it would be answered with isn't queued.
+    mgr.subscribe(slow, "admin||")
+    assert "admin||" not in mgr._by_topic  # noqa: SLF001
+    slow.queue.get_nowait()
+    mgr.send_to(slow, ServerMessage(type="controlReadback"))
+    assert slow.queue.empty()
+    # Its handler's own disconnect, as it ends, has nothing left to do.
+    mgr.disconnect(slow)
+    assert mgr.connection_count == 1
 
 
 @pytest.fixture
@@ -517,3 +551,91 @@ async def test_ws_service_stop_before_start_is_a_no_op() -> None:
     # Shutdown can run after a startup that failed before the pump began.
     service = WsService(EventStore(), None, None)  # type: ignore[arg-type]
     await service.stop()
+
+
+def test_ws_client_that_falls_behind_is_closed_and_can_reconnect(
+    ws_client: tuple[TestClient, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # More changes than the connection's queue holds, published in one turn
+    # of the loop so its send loop can't take any: the socket is closed with
+    # 1013 ("try again later"), which is what makes the page reconnect and
+    # fetch everything again. A message left out told it nothing.
+    monkeypatch.setattr(manager_mod, "_SEND_QUEUE_MAX", 4)
+    client, _ = ws_client
+    state = client.app.state.app_state  # type: ignore[attr-defined]
+    manager = state.ws.manager
+
+    def burst() -> None:
+        for _ in range(20):
+            state.store.bus.publish(StoreChange("dayChange", "test", "lsstcam", DATE))
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"action": "subscribe", **CAMERA_SUB})
+        assert ws.receive_json()["type"] == "channelData"
+        client.portal.call(burst)  # type: ignore[union-attr]
+        # Forgotten first, so the reads below are sure to end in the close
+        # and can't wait for ever on frames that were never queued.
+        deadline = time.monotonic() + 30
+        while manager.connection_count and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert manager.connection_count == 0
+        assert manager._by_topic == {}  # noqa: SLF001
+        with pytest.raises(WebSocketDisconnect) as closed:
+            for _ in range(21):
+                ws.receive_json()
+        assert closed.value.code == 1013
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"action": "subscribe", **CAMERA_SUB})
+        assert ws.receive_json()["type"] == "channelData"
+
+
+class _StuckSocket:
+    """A peer that has stopped reading: nothing sent to it returns."""
+
+    def __init__(self) -> None:
+        self.closed: tuple[int, str | None] | None = None
+        self.never = asyncio.Event()
+
+    async def accept(self) -> None:
+        pass
+
+    async def receive_text(self) -> str:
+        await self.never.wait()
+        raise AssertionError("unreachable")
+
+    async def send_text(self, text: str) -> None:
+        await self.never.wait()
+
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        self.closed = (code, reason)
+        await self.never.wait()
+
+
+async def test_ws_handler_ends_for_a_peer_that_takes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The peer that fills a queue is mostly one that has gone without
+    # closing. It takes neither the frame the send loop is parked on nor the
+    # close. The server gives up on such a close in its own time; should it
+    # never, the handler ends all the same, and its tasks with it.
+    monkeypatch.setattr(manager_mod, "_SEND_QUEUE_MAX", 2)
+    monkeypatch.setattr(handler_mod, "_CLOSE_WAIT_SECONDS", 0.01)
+    service = WsService(EventStore(), None, None)  # type: ignore[arg-type]
+    socket = _StuckSocket()
+    handler = asyncio.create_task(service.handle(socket))  # type: ignore[arg-type]
+    await asyncio.sleep(0)
+    (conn,) = service.manager._connections.values()  # noqa: SLF001
+    service.manager.subscribe(conn, "camera|test|lsstcam")
+
+    before = asyncio.all_tasks()
+    for _ in range(5):
+        service.manager.publish_to_topic(
+            "camera|test|lsstcam", ServerMessage(type="channelData")
+        )
+        await asyncio.sleep(0)
+    await asyncio.wait_for(handler, 5)
+
+    assert socket.closed == (1013, "send queue full")
+    assert service.manager.connection_count == 0
+    assert not {t for t in before if not t.done()} - {asyncio.current_task()}

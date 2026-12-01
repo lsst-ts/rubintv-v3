@@ -25,6 +25,11 @@ Tracks live sockets and which topics each is subscribed to, so fan-out is a
 dict lookup (``topic_key -> connections``) rather than a scan of all
 clients. Each connection has a bounded send queue; a client that can't keep
 up is dropped rather than buffering unboundedly (backpressure).
+
+Dropped means the connection, not the message. Messages are mostly hints
+that something changed, and a page that misses one shows what it had and
+has no way to know. A page whose socket closes does know: it reconnects and
+fetches everything again.
 """
 
 from __future__ import annotations
@@ -56,6 +61,9 @@ class Connection:
     # disconnect so a session's WebSocket cost is one log line.
     frames_sent: int = 0
     bytes_sent: int = 0
+    # Set once the queue has overflowed, for the connection's handler to
+    # close the socket (see ``ConnectionManager.send_to``).
+    overflowed: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class ConnectionManager:
@@ -73,6 +81,11 @@ class ConnectionManager:
         return conn
 
     def disconnect(self, conn: Connection) -> None:
+        """Forget a connection. A second call for the same one does nothing:
+        one whose queue overflowed is forgotten then, and again as its
+        handler ends."""
+        if self._connections.get(conn.id) is not conn:
+            return
         for topic in conn.topics:
             subs = self._by_topic.get(topic)
             if subs is not None:
@@ -89,6 +102,10 @@ class ConnectionManager:
         )
 
     def subscribe(self, conn: Connection, topic_key: str) -> None:
+        if conn.overflowed.is_set():
+            # Already forgotten, and about to be closed: a topic entered for
+            # it now would never be taken out.
+            return
         conn.topics.add(topic_key)
         self._by_topic.setdefault(topic_key, set()).add(conn.id)
 
@@ -101,27 +118,39 @@ class ConnectionManager:
                 del self._by_topic[topic_key]
 
     def publish_to_topic(self, topic_key: str, message: ServerMessage) -> None:
-        """Enqueue a message for every connection subscribed to a topic.
-
-        A full queue means the client is too slow; we drop the message for
-        that client (logged) rather than block.
-        """
-        for conn_id in self._by_topic.get(topic_key, set()):
+        """Enqueue a message for every connection subscribed to a topic."""
+        # A copy: a connection whose queue is full leaves the set as it is
+        # being gone through.
+        for conn_id in tuple(self._by_topic.get(topic_key, ())):
             conn = self._connections.get(conn_id)
             if conn is None:
                 continue
             self.send_to(conn, message)
 
     def send_to(self, conn: Connection, message: ServerMessage) -> None:
-        """Enqueue a message for one connection, dropping if it's too slow.
+        """Enqueue a message for one connection, or drop the connection if
+        its queue is full.
 
-        Same backpressure policy as fan-out: a full queue means the client
-        can't keep up, so we drop rather than block the producer.
+        A full queue means the client isn't taking what it is sent: a peer
+        that has gone without closing, mostly, since a live one drains a
+        queue far faster than changes arrive. The producer isn't made to
+        wait for it, and the message isn't quietly left out either: the
+        connection is forgotten here and its handler closes the socket, so
+        a page still there reconnects and fetches what it missed.
         """
+        if conn.overflowed.is_set():
+            return
         try:
             conn.queue.put_nowait(message)
         except asyncio.QueueFull:
-            log.warning("ws.client.slow", conn=conn.id, type=message.type)
+            log.warning(
+                "ws.client.slow",
+                conn=conn.id,
+                type=message.type,
+                queued=conn.queue.qsize(),
+            )
+            conn.overflowed.set()
+            self.disconnect(conn)
 
     @property
     def connection_count(self) -> int:

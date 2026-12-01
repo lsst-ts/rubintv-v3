@@ -139,8 +139,10 @@ Channels cards show thumbnails: `thumbs.miss` and
 each took to fetch and shrink.
 
 **Live updates lag or stop for some viewers.** `ws.client.slow` means a
-browser couldn't keep up and messages to it were dropped;
-`bus.subscriber.slow` means the same inside the app.
+browser wasn't taking what it was sent, and its connection was closed (a
+`ws.disconnect` follows); a page still there reconnects and fetches
+everything again. `bus.subscriber.slow` means changes were dropped inside
+the app, before reaching any browser.
 `ws.pump.fan_out.error` means a change failed to reach subscribers.
 `ws.connect` and `ws.disconnect` give the connection count as `total`.
 
@@ -301,7 +303,7 @@ unreadable", "Cache not writable", "Cache not responding").
 |---|---|---|
 | `ws.connect` | info | A browser connected; `total` connections. |
 | `ws.disconnect` | info | A browser disconnected; `total`, and the connection's `frames_sent` and `bytes_sent`. |
-| `ws.client.slow` | warning | A browser's send queue was full, so a message to it was dropped. A slow or stalled client. |
+| `ws.client.slow` | warning | A browser's send queue was full (`queued` messages) when one of `type` was to be added: a client that has stalled or gone without closing. Its connection is closed with code 1013, so a page still there reconnects and fetches everything again. |
 | `ws.pump.fan_out.error` | error | A change couldn't be sent to subscribers; the pump carries on with the next. |
 | `ws.frame.recv` | debug | A request from a browser: `subscribe` or `unsubscribe`. |
 | `ws.frame.sent` | debug | A frame sent: `type`, `bytes`. A connection with nothing else to carry is sent a `heartbeat` every 20 s, which is how a page tells a quiet night from a dead socket. |
