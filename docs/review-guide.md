@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 455 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 458 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -411,7 +411,8 @@ Safe to skim.
   `121fbdd`, `5adc9cf`, `f75546a`, `ba7d6a6`, `88abcfc`, `22596bc`,
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
-  `4c6f43b`, and the commit that noted the proxy's gateway errors.
+  `4c6f43b`, `ebb613c`, and the commit that noted the location without
+  its AWS profile.
 
 ---
 
@@ -1193,6 +1194,25 @@ Analysis endpoint that group 42 removed.
   (it goes by the socket, not the 5 s-delayed "Disconnected"), or,
   with the connection up, gives the HTTP status and says to reload:
   `loadFailure` in `CameraTable.tsx`
+- `32731c6` (later) Close a WebSocket whose send queue fills, so its
+  page reconnects. The same review read that a full queue dropped the
+  message and kept the client, where the module's docstring said the
+  reverse: the messages are hints, so the page went on showing what it
+  had. `ConnectionManager.send_to` now forgets the connection and logs
+  `ws.client.slow` once, and `WsService.handle` closes the socket with
+  1013; the page reconnects on any close and fetches everything again.
+  Since the sweep went a date at a time (group 65) a burst no longer
+  fills a queue (600 dates left it no deeper than 3), so what does is
+  a peer that has stopped reading. Against a real uvicorn such a
+  peer's socket was freed 30 s after the overflow, when uvicorn gave
+  up on the close; a close cut short at 5 s left it open, which is why
+  `_CLOSE_WAIT_SECONDS` is 60. The handler's receive loop is a task
+  now, and its tasks are waited on with `asyncio.wait`: `gather`
+  raised a child's cancellation in place of the handler's own. The
+  tests are the last two in `tests/test_ws.py` and
+  `test_manager_drops_a_client_whose_queue_is_full`. Left as it is:
+  the event bus's own queue of 1,000, which publishers that yield
+  every 100 changes can't fill
 
 ### 58. A stalled poll and a troubled cache, both made visible
 The same review found that a current-day poll cycle which never ends
@@ -1512,6 +1532,22 @@ page, start from `web/src/lib/pollStatus.ts`.
   the proxy's `_resolve_key` serves. The per-day slot, one per
   channel, is held the same way. No such directory is known in the
   live buckets; the case is cheap to close and loud if met
+- `1182acb` (later) Start with the locations whose S3 clients can be
+  built. The same review started the app with one location's AWS
+  profile missing from the config, and it didn't start: every client
+  is built in the lifespan, and one `ProfileNotFound` ended it for all
+  of them. `S3ClientPool._client` now keeps a failed build to its
+  location: it is logged (`s3.client.error`), named as `unavailable`
+  on `s3.pool.ready`, tried again every 30 s, and answered with
+  `S3Unavailable` meanwhile, which fails that location's polls like a
+  down endpoint and which `create_app` turns into a 503 for its media
+  (the reply names the location, not the profile). The other
+  locations are served. `warm_up` still raises when no location can
+  be built, so a deployment with nothing to serve fails its rollout
+  as before. The tests are the last three in `tests/test_s3_pool.py`
+  and `test_a_location_without_its_aws_profile_costs_only_itself` in
+  `tests/test_ops.py`. Left as it is: the location's pill reads "S3
+  unreachable", as for an endpoint that is down; the log says which
 
 ### 66. A hung endpoint that holds only its own location's threads
 The same review timed a call on the interactive S3 client against an
