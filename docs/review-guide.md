@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 452 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 455 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -410,8 +410,8 @@ Safe to skim.
   `460e78f`, `c25ba26`, `1d1dc6a`, `6c248f8`, `9573e19`, `ef192a7`,
   `121fbdd`, `5adc9cf`, `f75546a`, `ba7d6a6`, `88abcfc`, `22596bc`,
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
-  `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`, and
-  the commit that noted the hung endpoint's fixes.
+  `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
+  `4c6f43b`, and the commit that noted the proxy's gateway errors.
 
 ---
 
@@ -1554,7 +1554,24 @@ two `test_proxy_threads_` tests in `tests/test_s3_pool.py`.
   night-report fetches share the default thread pool with the
   poller's listings (group 65), now for 40 s at most a call; and a
   timeout raised to the proxy before its first byte is a 500, not a
-  502
+  502 (the next entry answers it)
+- `1830dfd` (later) Answer an S3 failure in the media proxy as a 502
+  or 504, with one warning. Only S3's error replies to a GET were
+  caught: a timeout, a refused connection, any failure of the listing
+  that finds a frame by its directory, and a thumbnail's read that
+  stopped part way were each a 500 with a traceback, one for every
+  image on a page while an endpoint was down. `_s3_failed` in
+  `api/proxy.py` answers 504 for a connect or read timeout and 502
+  otherwise, and logs `proxy.s3.failed` with the call, bucket, key and
+  S3's code or the exception's type. Metadata and the night report
+  already caught every failure of their own
+- `6be52bc` (later) Log a request that ends in an error no handler
+  caught. Starlette answers it with a 500 from outside
+  `CorrelationMiddleware` (group 52), so it had no `http.request`
+  line. The line is now written when an exception escapes before the
+  response has begun, with status 500 and the exception's type in
+  `error`; uvicorn's plain-text traceback, which carries no request
+  id, follows it
 
 ---
 
