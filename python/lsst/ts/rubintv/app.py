@@ -35,8 +35,8 @@ from importlib.resources import as_file, files
 from pathlib import Path
 
 import lsst.ts.rubintv.api.guide as guide_api
-from fastapi import FastAPI, WebSocket
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, Request, WebSocket, status
+from fastapi.responses import JSONResponse, RedirectResponse
 from lsst.ts.rubintv import __version__, legacy_redirects
 from lsst.ts.rubintv.api import (
     admin,
@@ -65,7 +65,7 @@ from lsst.ts.rubintv.data.tasks import PollEngine
 from lsst.ts.rubintv.data.thumbs import ThumbnailCache
 from lsst.ts.rubintv.logging import configure_logging, get_logger
 from lsst.ts.rubintv.middleware import CompressionMiddleware, CorrelationMiddleware
-from lsst.ts.rubintv.s3.client import S3ClientPool
+from lsst.ts.rubintv.s3.client import S3ClientPool, S3Unavailable
 from lsst.ts.rubintv.spa import mount_spa
 from lsst.ts.rubintv.state import AppState
 from lsst.ts.rubintv.subapps import mount_subapps
@@ -157,9 +157,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     s3 = S3ClientPool(models.locations, default_endpoint=settings.s3_endpoint_url)
     # Cold-init every client up front in parallel so the first poll cycle
     # (and the first API request that lands during it) doesn't pay the
-    # boto3 session-creation cost for each location serially.
+    # boto3 session-creation cost for each location serially. A location
+    # whose clients can't be built is carried as unavailable; the start
+    # fails only if none can.
     await s3.warm_up()
-    log.info("s3.pool.ready", locations=[loc.name for loc in models.locations])
+    log.info(
+        "s3.pool.ready",
+        locations=[loc.name for loc in models.locations],
+        unavailable=s3.unavailable(),
+    )
     buckets = {loc.name: loc.bucket for loc in models.locations}
 
     store = EventStore(reconcile_dry_run=settings.reconcile_dry_run)
@@ -392,6 +398,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # metadata.json responses can exceed 10 MB; gzip drops that several
     # times over for the wire. Text only: media passes through untouched.
     app.add_middleware(CompressionMiddleware)
+
+    @app.exception_handler(S3Unavailable)
+    async def s3_unavailable(request: Request, exc: S3Unavailable) -> JSONResponse:
+        # A location with no S3 client (see ``S3ClientPool``): a request for
+        # its media or its night report says so. Unhandled, it would read
+        # as a fault in the app.
+        return JSONResponse(
+            {"detail": str(exc)}, status_code=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
 
     # The whole app is served under this prefix (default /rubintv), so external
     # deep links from the previous app resolve. The prefix carries no trailing

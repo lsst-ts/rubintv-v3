@@ -77,12 +77,22 @@ Set `RUBINTV_JSON_LOGS=1` to get the cluster's format.
 location's first current-day poll has ended, whether or not it reached its
 bucket. Read `logs --previous` for the last event before a crash.
 `config.admin_wildcard_disabled` and `logging.level.unknown` point at a
-misconfigured setting.
+misconfigured setting. `s3.client.error` for every location, and no
+`s3.pool.ready`, means no location's S3 client could be built (the AWS
+config holds none of their profiles, say): with nothing to serve, the app
+doesn't start.
 
 **No new images appear, or the page says S3 is unreachable.**
 Each location is polled by loops of its own, and every `poll.` line says
 which `location` it is about: one whose bucket can't be reached fails its
 own polls and holds up no other location's.
+`s3.client.error` means a location's S3 client couldn't be built, and its
+`error` says why: most often its AWS profile is missing from the
+deployment's config. `s3.pool.ready` lists such locations as `unavailable`.
+The app serves the others, and the build is tried again every 30 s, so a
+corrected config is picked up without a restart (`s3.client.created`
+follows). Until then the location's polls fail as below and requests for
+its images answer 503.
 `poll.current.error` (with a traceback) means a location's current-day
 poll can't list its bucket. It retries every cycle and logs the traceback
 again once a minute while that goes on; `poll.current.recovered` follows
@@ -177,7 +187,8 @@ Grouped by area. Where an event is logged at two levels, both are given.
 | Event | Level | Meaning |
 |---|---|---|
 | `s3.client.created` | info | An S3 client for a `location` and `role` (`default` or `poller`) and its `endpoint`. |
-| `s3.pool.ready` | info | Every location's clients are ready. |
+| `s3.client.error` | error | A `location`'s client for a `role` couldn't be built; `error` says why (a profile missing from the AWS config, mostly). The location is unavailable and the others are served. Logged as the trouble starts and when its cause changes; the build is tried again every 30 s. |
+| `s3.pool.ready` | info | The clients are built: for every one of `locations` but those listed as `unavailable`. |
 | `s3.client.closed` | info | A client closed at shutdown. |
 
 ### Current-day polling

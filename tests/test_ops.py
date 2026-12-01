@@ -37,6 +37,7 @@ from typing import Any
 
 import boto3
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 from lsst.ts.rubintv import middleware
 from lsst.ts.rubintv.api import health
@@ -169,6 +170,58 @@ def test_status_reports_each_locations_own_poll() -> None:
     assert location["historical_loading"] is False
     assert isinstance(location["s3_last_cycle_seconds"], (int, float))
     assert isinstance(location["last_poll_age_seconds"], (int, float))
+
+
+def test_a_location_without_its_aws_profile_costs_only_itself(tmp_path: Path) -> None:
+    # A profile missing from the deployment's AWS config used to stop the
+    # app at startup, for every location. The app starts, the location
+    # without one reports its bucket unreachable and answers 503 for what
+    # would be read from it, and the other location is served as usual.
+    raw = yaml.safe_load(CONFIG_PATH.read_text())
+    test = next(loc for loc in raw["locations"] if loc["name"] == "test")
+    raw["locations"].append(
+        {
+            **test,
+            "name": "broken",
+            "title": "BROKEN",
+            "profile_name": "rubintv-test-no-such-profile",
+        }
+    )
+    raw["bucket_configurations"]["test"] = ["test", "broken"]
+    models = tmp_path / "models.yaml"
+    models.write_text(yaml.safe_dump(raw))
+    settings = Settings(
+        models_path=models, site="test", cache_dir=None, poll_interval_seconds=0.05
+    )
+    day = get_current_day_obs()
+    frame = f"lsstcam/{day}/witness_detector/000001/lsstcam_{day}_000001.png"
+
+    def polls(client: TestClient) -> dict[str, bool]:
+        body = client.get("/api/health/status").json()
+        return {loc["location"]: loc["s3_healthy"] for loc in body["locations"]}
+
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket=TEST_BUCKET)
+        s3.put_object(Bucket=TEST_BUCKET, Key=frame, Body=b"png")
+        with PrefixedTestClient(create_app(settings)) as client:
+            assert wait_until(
+                lambda: client.get("/api/health/ready").status_code == 200
+            )
+            assert wait_until(lambda: polls(client) == {"test": True, "broken": False})
+            media = f"cameras/lsstcam/channels/witness_detector/{day}/000001/a.png"
+            plot = f"cameras/lsstcam/nightly-summary/{day}/plot/Coverage/a.png"
+            for path in (media, plot):
+                resp = client.get(f"/api/locations/broken/{path}")
+                assert resp.status_code == 503, path
+                assert resp.json() == {"detail": "S3 is not available for broken"}
+            resp = client.get(f"/api/locations/test/{media}")
+            assert resp.status_code == 200
+            assert resp.content == b"png"
+            # The date itself still answers: it is read from the index.
+            dates = client.get(f"/api/locations/broken/cameras/lsstcam/dates/{day}")
+            assert dates.status_code == 200
+            assert dates.json()["channels"] == {}
 
 
 def test_status_counts_each_cameras_found_images() -> None:

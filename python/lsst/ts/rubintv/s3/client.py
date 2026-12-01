@@ -38,11 +38,17 @@ connection pool, leaving an interactive ``head_object`` for a
 Clients are created lazily and reused; ``close`` releases them on
 shutdown. Use ``warm_up`` at startup to create both sets concurrently —
 each ``boto3.session.Session`` is ~0.5–1s of cold init.
+
+A location whose clients can't be built (its AWS profile is missing from the
+deployment's config, say) is unavailable on its own: asking for its client
+raises ``S3Unavailable``, the build is tried again every
+``_REBUILD_SECONDS``, and every other location is served as usual.
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import TYPE_CHECKING
 
 import boto3
@@ -54,6 +60,26 @@ if TYPE_CHECKING:
     from mypy_boto3_s3.client import S3Client
 
 log = get_logger(__name__)
+
+# How long a location whose client couldn't be built waits before the build
+# is tried again. Its poll asks for the client every second and each of its
+# requests does too, and nothing they could be told changes that fast: what
+# mends it is a corrected profile or secret, which the next try picks up
+# without a restart.
+_REBUILD_SECONDS = 30.0
+
+
+class S3Unavailable(Exception):
+    """A location's S3 client couldn't be built, so there is none to use.
+
+    The cause (botocore's ``ProfileNotFound``, for one) is chained. The
+    message leaves it out: it reaches the browser, and the cause names the
+    deployment's profiles.
+    """
+
+    def __init__(self, location: str) -> None:
+        super().__init__(f"S3 is not available for {location}")
+        self.location = location
 
 
 class S3ClientPool:
@@ -68,14 +94,16 @@ class S3ClientPool:
         self._default_endpoint = default_endpoint or None
         self._clients: dict[str, S3Client] = {}
         self._poller_clients: dict[str, S3Client] = {}
+        # (location, role) -> when its build last failed, and why.
+        self._failed: dict[tuple[str, str], tuple[float, Exception]] = {}
 
     def client_for(self, location_name: str) -> S3Client:
-        """Return (creating if needed) the on-demand client for a location."""
-        if location_name in self._clients:
-            return self._clients[location_name]
-        client = self._build(location_name, role="default")
-        self._clients[location_name] = client
-        return client
+        """Return (creating if needed) the on-demand client for a location.
+
+        Raises:
+            S3Unavailable: The client can't be built.
+        """
+        return self._client(location_name, "default")
 
     def poller_client_for(self, location_name: str) -> S3Client:
         """Return (creating if needed) the poller-only client for a location.
@@ -83,17 +111,49 @@ class S3ClientPool:
         Kept separate from ``client_for`` so the background poller's
         sustained ``list_objects_v2`` traffic doesn't saturate the HTTP
         connection pool the interactive handlers share.
+
+        Raises:
+            S3Unavailable: The client can't be built.
         """
-        if location_name in self._poller_clients:
-            return self._poller_clients[location_name]
-        client = self._build(location_name, role="poller")
-        self._poller_clients[location_name] = client
-        return client
+        return self._client(location_name, "poller")
+
+    def unavailable(self) -> list[str]:
+        """The locations with a client that couldn't be built."""
+        return sorted({location for location, _ in self._failed})
+
+    def _client(self, location_name: str, role: str) -> S3Client:
+        clients = self._clients if role == "default" else self._poller_clients
+        client = clients.get(location_name)
+        if client is not None:
+            return client
+        if location_name not in self._locations:
+            raise KeyError(f"unknown location: {location_name}")
+        failed = self._failed.get((location_name, role))
+        if failed is not None and time.monotonic() - failed[0] < _REBUILD_SECONDS:
+            raise S3Unavailable(location_name) from failed[1]
+        try:
+            client = self._build(location_name, role=role)
+        # Whatever stops one location's client being built is that
+        # location's trouble, and is told to whoever asked for it.
+        except Exception as exc:  # noqa: BLE001
+            # Logged as the trouble starts and when it changes, not at each
+            # try: the tries go on for as long as it lasts.
+            if failed is None or str(failed[1]) != str(exc):
+                log.error(
+                    "s3.client.error",
+                    location=location_name,
+                    role=role,
+                    error=str(exc),
+                )
+            self._failed[(location_name, role)] = (time.monotonic(), exc)
+            raise S3Unavailable(location_name) from exc
+        self._failed.pop((location_name, role), None)
+        # Two callers can build at once (the poller's thread and a request);
+        # the first client stored is the one both use.
+        return clients.setdefault(location_name, client)
 
     def _build(self, location_name: str, *, role: str) -> S3Client:
-        location = self._locations.get(location_name)
-        if location is None:
-            raise KeyError(f"unknown location: {location_name}")
+        location = self._locations[location_name]
         session = boto3.session.Session(profile_name=location.profile)
         endpoint = location.endpoint or self._default_endpoint
         # Neither client is left on botocore's defaults (60s to connect, 60s
@@ -139,24 +199,27 @@ class S3ClientPool:
         Each boto3 session init is blocking (~0.5–1s cold), so doing them
         serially on the event loop would otherwise stretch startup and
         the first poll cycle. We run them in worker threads in parallel.
+
+        A location whose clients can't be built is left unavailable (see
+        ``unavailable``) and the rest are built regardless: one profile
+        missing from the deployment's config costs that location, not the
+        app.
+
+        Raises:
+            S3Unavailable: No location's clients could be built. There is
+                then nothing to serve, and a start that fails says so more
+                plainly than a running app with every page empty.
         """
-        jobs: list[tuple[str, str, dict[str, S3Client]]] = []
-        for name in self._locations:
-            if name not in self._clients:
-                jobs.append((name, "default", self._clients))
-            if name not in self._poller_clients:
-                jobs.append((name, "poller", self._poller_clients))
-        if not jobs:
-            return
-
-        async def _make(name: str, role: str) -> tuple[str, str, S3Client]:
-            client = await asyncio.to_thread(self._build, name, role=role)
-            return name, role, client
-
-        results = await asyncio.gather(*(_make(n, r) for n, r, _ in jobs))
-        targets = {"default": self._clients, "poller": self._poller_clients}
-        for name, role, client in results:
-            targets[role].setdefault(name, client)
+        jobs = [
+            (name, role) for name in self._locations for role in ("default", "poller")
+        ]
+        results = await asyncio.gather(
+            *(asyncio.to_thread(self._client, name, role) for name, role in jobs),
+            return_exceptions=True,
+        )
+        errors = [r for r in results if isinstance(r, BaseException)]
+        if errors and len(self.unavailable()) == len(self._locations):
+            raise errors[0]
 
     def close(self) -> None:
         """Close all pooled clients."""

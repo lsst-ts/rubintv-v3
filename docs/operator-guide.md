@@ -289,6 +289,14 @@ chmod 600 ~/.lsst/jira_credential
 
 A PVC write failure mid-run is non-fatal — caching is best-effort.
 
+A location whose S3 client can't be built, most often because its AWS
+profile is missing from the mounted config, doesn't stop the app: the
+other locations are served, and that one's pages say its S3 is
+unreachable and its images answer 503. The log names it
+(`s3.client.error`), and the build is tried again every 30 s, so
+correcting the config needs no restart. Only when no location's client
+can be built does the app fail to start.
+
 ## Redis (optional)
 
 If neither `RUBINTV_REDIS_URL` nor `RA_REDIS_HOST` is set, detector
