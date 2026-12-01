@@ -119,6 +119,25 @@ class CorrelationMiddleware:
         started = time.perf_counter()
         response_started = False
 
+        def log_request(status: int, size: int | None, **more: object) -> None:
+            emit = log.debug if _routine(request, status) else log.info
+            emit(
+                "http.request",
+                method=request.method,
+                path=request.url.path,
+                status=status,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                bytes=size,
+                # Who asked: the peer (in the cluster, the ingress or an
+                # in-cluster caller), the address the proxy says it
+                # forwarded for, and the user agent, which tells the
+                # page apart from a script.
+                client=request.client.host if request.client else None,
+                forwarded_for=request.headers.get("x-forwarded-for"),
+                user_agent=request.headers.get("user-agent"),
+                **more,
+            )
+
         async def send_with_id(message: Message) -> None:
             nonlocal response_started
             if message["type"] == "http.response.start":
@@ -128,31 +147,23 @@ class CorrelationMiddleware:
                 # Duration is to response headers: a streamed body (proxy,
                 # large metadata) is still in flight here, so this measures
                 # the handler, not the transfer.
-                emit = log.debug if _routine(request, message["status"]) else log.info
-                emit(
-                    "http.request",
-                    method=request.method,
-                    path=request.url.path,
-                    status=message["status"],
-                    duration_ms=round((time.perf_counter() - started) * 1000, 1),
-                    bytes=response_bytes(headers),
-                    # Who asked: the peer (in the cluster, the ingress or an
-                    # in-cluster caller), the address the proxy says it
-                    # forwarded for, and the user agent, which tells the
-                    # page apart from a script.
-                    client=request.client.host if request.client else None,
-                    forwarded_for=request.headers.get("x-forwarded-for"),
-                    user_agent=request.headers.get("user-agent"),
-                )
+                log_request(message["status"], response_bytes(headers))
             await send(message)
 
         try:
             await self.app(scope, receive, send_with_id)
-        except ResponseAborted:
-            # Before the headers it's an ordinary error: let it become a 500.
-            # After them, returning with the response unfinished makes the
-            # server close the connection mid-body.
+        except Exception as exc:
             if not response_started:
+                # No handler caught it, so the 500 is sent by Starlette's
+                # error middleware, outside this one: without this line the
+                # request would be missing from the log. ``error`` ties it
+                # to the traceback the server logs next, which has no
+                # request id.
+                log_request(500, None, error=type(exc).__name__)
+                raise
+            # After the headers, returning with the response unfinished
+            # makes the server close the connection mid-body.
+            if not isinstance(exc, ResponseAborted):
                 raise
         finally:
             structlog.contextvars.clear_contextvars()

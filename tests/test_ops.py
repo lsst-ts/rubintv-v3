@@ -799,6 +799,39 @@ async def test_an_abort_before_the_headers_is_an_ordinary_error() -> None:
     assert not sent or sent[0]["status"] == 500
 
 
+async def test_a_request_no_handler_answered_is_still_logged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An exception nothing catches is answered 500 by Starlette's error
+    # middleware, outside this one, so the request had no http.request line:
+    # the log undercounted failures just when there were most. It now gets
+    # one, with the exception's type to tie it to the server's traceback.
+    logged: list[dict[str, Any]] = []
+
+    class Recorder:
+        def __getattr__(self, level: str) -> object:
+            return lambda event, **f: logged.append({"level": level, **f})
+
+    monkeypatch.setattr(middleware, "log", Recorder())
+    app = _stream_app(fail=RuntimeError("boom"), before_headers=True)
+    with pytest.raises(RuntimeError):
+        await _drive(app)
+    (line,) = logged
+    assert (line["level"], line["status"], line["error"]) == (
+        "info",
+        500,
+        "RuntimeError",
+    )
+    assert (line["path"], line["bytes"]) == ("/", None)
+
+    # Once the headers are out the request is already logged, with the
+    # status it began with; the error still reaches the server.
+    logged.clear()
+    with pytest.raises(RuntimeError):
+        await _drive(_stream_app(fail=RuntimeError("boom")))
+    assert [line["status"] for line in logged] == [200]
+
+
 def _compressing_app(response: Callable[[], Response]) -> Starlette:
     """A one-route app answering with ``response()`` behind the compression
     middleware."""
