@@ -32,9 +32,12 @@ header. An `error` line from a caught exception carries the traceback in
 `exception`.
 
 uvicorn's own lines are plain text, not JSON: its startup and shutdown
-messages, and the traceback of an error no handler caught. Its access log
-is switched off; the app logs each request as `http.request` instead. So
-when using `jq`, read raw lines and skip the ones that aren't JSON:
+messages, and the traceback of an error no handler caught. That traceback
+has no `request_id`; the request's `http.request` line, with `status` 500
+and the exception's type in `error`, is logged just before it. uvicorn's
+access log is switched off; the app logs each request as `http.request`
+instead. So when using `jq`, read raw lines and skip the ones that aren't
+JSON:
 
 ```bash
 # Warnings and errors only
@@ -167,7 +170,7 @@ Grouped by area. Where an event is logged at two levels, both are given.
 | `shutdown.complete` | info | Shutdown finished; the cache was written. |
 | `config.admin_wildcard_disabled` | warning | The site's `admin_for` contains `*` but `RUBINTV_ALLOW_ADMIN_WILDCARD` isn't set, so the wildcard is ignored. Usually a pod started with the wrong `RUBINTV_SITE`. |
 | `logging.level.unknown` | warning | `RUBINTV_LOG_LEVEL` isn't a level name; logging at `INFO` instead. |
-| `http.request` | info / debug | One HTTP request: `method`, `path`, `status`, `duration_ms` (to the response headers) and `bytes` (before compression, except for a whole metadata document from `/metadata/{date}/changes`, which is kept compressed), and who sent it: `client` (the peer: in the cluster, the ingress or an in-cluster caller), `forwarded_for` (the `X-Forwarded-For` header, `null` without one) and `user_agent`. The access log; uvicorn's own is switched off. `debug` for routine traffic that succeeded: the kubelet's probes (user agent `kube-probe/`) and `/api/health/status`, which each open camera page polls every 5 s. Anything else, and any response of 400 or above, is `info`. |
+| `http.request` | info / debug | One HTTP request: `method`, `path`, `status`, `duration_ms` (to the response headers) and `bytes` (before compression, except for a whole metadata document from `/metadata/{date}/changes`, which is kept compressed), and who sent it: `client` (the peer: in the cluster, the ingress or an in-cluster caller), `forwarded_for` (the `X-Forwarded-For` header, `null` without one) and `user_agent`. The access log; uvicorn's own is switched off. `debug` for routine traffic that succeeded: the kubelet's probes (user agent `kube-probe/`) and `/api/health/status`, which each open camera page polls every 5 s. Anything else, and any response of 400 or above, is `info`. A request that ended in an error no handler caught is logged with `status` 500, `bytes` `null` and `error`, the exception's type; uvicorn's plain-text traceback follows it. |
 
 ### S3 clients
 
