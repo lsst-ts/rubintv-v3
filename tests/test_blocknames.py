@@ -139,6 +139,32 @@ def test_fetch_failures_become_zephyr_errors(
     assert caught.value.__cause__ is exc
 
 
+def test_a_refused_header_does_not_leak_the_zephyr_token() -> None:
+    # No stub: http.client itself refuses a header with a line break in it,
+    # before connecting, and words the error by quoting the header. Nothing
+    # of that may reach the message, which is logged and served to every
+    # user in /api/guide/programs, nor ride along as the error's cause.
+    with pytest.raises(ZephyrError) as caught:
+        fetch_zephyr_names("http://127.0.0.1:1/v2", "s3cr3t\nrest", "BLOCK")
+
+    assert str(caught.value) == (
+        "Zephyr request not sent: its URL or its credential is malformed"
+    )
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__ is True
+
+
+def test_a_refused_header_does_not_leak_the_jira_credential() -> None:
+    with pytest.raises(JiraError) as caught:
+        fetch_jira_names("http://127.0.0.1:1/", "s3cr3t\nrest", "BLOCK")
+
+    assert str(caught.value) == (
+        "Jira request not sent: its URL or its credential is malformed"
+    )
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__ is True
+
+
 def test_test_cases_the_list_leaves_out_are_fetched_one_by_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -375,6 +401,22 @@ def test_jira_http_failure_is_a_jira_error(monkeypatch: pytest.MonkeyPatch) -> N
 
     with pytest.raises(JiraError, match="^Jira HTTP 401: Unauthorized$"):
         fetch_jira_names("https://j", CREDENTIAL, "BLOCK")
+
+
+def test_jira_transport_failure_is_a_jira_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = URLError("no route to host")
+
+    def urlopen(req: Any, timeout: float = 0) -> _Resp:
+        raise error
+
+    monkeypatch.setattr(blocknames, "urlopen", urlopen)
+
+    with pytest.raises(JiraError, match=r"^Jira unreachable: ") as caught:
+        fetch_jira_names("https://jira.example/", CREDENTIAL, "BLOCK")
+
+    assert caught.value.__cause__ is error
 
 
 def both_sources(**overrides: Any) -> BlockNameService:

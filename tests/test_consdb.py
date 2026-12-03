@@ -155,6 +155,23 @@ def test_transport_failures_are_unreachable(
     assert caught.value.__cause__ is exc
 
 
+def test_a_header_the_http_client_refuses_does_not_leak_the_token() -> None:
+    # No stub: http.client itself refuses a header with a line break in it,
+    # before connecting, and words the error by quoting the header. Nothing
+    # of that may reach the message, which is logged and served, nor ride
+    # along as the error's cause.
+    client = ConsDbClient("http://127.0.0.1:1/consdb/query", token="s3cr3t\nrest")
+
+    with pytest.raises(ConsDbError) as caught:
+        client.query_sync("SELECT 1")
+
+    assert str(caught.value) == (
+        "ConsDB request not sent: its URL or its credential is malformed"
+    )
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__ is True
+
+
 @pytest.mark.parametrize(
     "body",
     [b"<html>502 Bad Gateway</html>", b"\xff\xfe"],
