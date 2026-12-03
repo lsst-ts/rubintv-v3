@@ -1636,6 +1636,91 @@ def test_proxy_keeps_a_meaningful_stored_content_type(
     assert resp.headers["Content-Type"] == "image/webp"
 
 
+def test_proxy_takes_the_type_from_the_object_not_the_url(
+    seeded_client: TestClient,
+) -> None:
+    # The URL's extension only steers the lookup. Asking for the seeded PNG
+    # as "x.html" must not have it served as a page of this app.
+    resp = seeded_client.get(
+        f"/api/locations/test/cameras/lsstcam/channels/witness_detector/"
+        f"{DATE}/000001/x.html"
+    )
+    assert resp.status_code == 200
+    assert resp.headers["Content-Type"] == "image/png"
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
+    assert (
+        resp.headers["Content-Disposition"]
+        == f'inline; filename="lsstcam_witness_detector_{DATE}_000001.png"'
+    )
+
+
+def test_proxy_never_serves_a_stored_page_type(seeded_client: TestClient) -> None:
+    # A stored ContentType wins only when it is a media type. An object
+    # stored as text/html is served by its key's extension instead.
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.put_object(
+        Bucket=TEST_BUCKET,
+        Key=(
+            f"lsstcam/{DATE}/witness_detector/000010/"
+            f"lsstcam_witness_detector_{DATE}_000010.png"
+        ),
+        Body=b"<script>alert(1)</script>",
+        ContentType="text/html; charset=utf-8",
+    )
+    resp = seeded_client.get(
+        f"/api/locations/test/cameras/lsstcam/channels/witness_detector/"
+        f"{DATE}/000010/image.png"
+    )
+    assert resp.headers["Content-Type"] == "image/png"
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.parametrize("name", ["page.html", "page.xhtml", "feed.xml", "noext"])
+def test_proxy_sends_other_kinds_of_file_as_a_download(
+    seeded_client: TestClient, name: str
+) -> None:
+    # Whatever isn't one of the listed media types is handed over as a file
+    # to save, never shown in the app's origin.
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.put_object(
+        Bucket=TEST_BUCKET,
+        Key=f"lsstcam/{DATE}/night_report/Coverage/{name}",
+        Body=b"<html><script>alert(1)</script></html>",
+    )
+    resp = seeded_client.get(
+        f"/api/locations/test/cameras/lsstcam/nightly-summary/{DATE}"
+        f"/plot/Coverage/{name}"
+    )
+    assert resp.status_code == 200
+    assert resp.headers["Content-Type"] == "application/octet-stream"
+    assert resp.headers["Content-Disposition"] == f'attachment; filename="{name}"'
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_proxy_serves_an_svg_with_its_scripts_switched_off(
+    seeded_client: TestClient,
+) -> None:
+    # An SVG still shows, in an <img> or its own tab, but the policy sent
+    # with it stops the browser running anything inside it. Other media
+    # carry no policy (it would break the browser's own video and PDF
+    # viewers).
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.put_object(
+        Bucket=TEST_BUCKET,
+        Key=f"lsstcam/{DATE}/night_report/Coverage/plot.SVG",
+        Body=b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
+    )
+    base = f"/api/locations/test/cameras/lsstcam/nightly-summary/{DATE}/plot/Coverage"
+    svg = seeded_client.get(f"{base}/plot.SVG")
+    assert svg.headers["Content-Type"] == "image/svg+xml"
+    assert svg.headers["Content-Disposition"] == 'inline; filename="plot.SVG"'
+    policy = svg.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in policy and "sandbox" in policy
+    png = seeded_client.get(f"{base}/elana_coverage.png")
+    assert png.headers["Content-Type"] == "image/png"
+    assert "Content-Security-Policy" not in png.headers
+
+
 def test_proxy_treats_a_bare_404_from_s3_as_missing(
     seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
