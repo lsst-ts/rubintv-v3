@@ -72,15 +72,29 @@ def read_token(path: Path | None) -> str | None:
     rather than crash-loop. An empty file is "no token" for the same
     reason, and so a mounted-but-blank secret never sends a bare
     ``Bearer`` header the server would reject outright.
+
+    All whitespace is dropped, not only the ends: no token holds any, and
+    one wrapped over lines (pasted from a terminal, or a CRLF file) is
+    still one token. Left in, a line break makes ``http.client`` refuse
+    the header with an error that quotes it whole (see ``UNSENDABLE``).
     """
     if path is None:
         return None
     try:
-        token = Path(path).expanduser().read_text().strip()
+        token = "".join(Path(path).expanduser().read_text().split())
     except OSError as exc:
         log.warning("token.unreadable", path=str(path), error=str(exc))
         return None
     return token or None
+
+
+# What a client says when ``urlopen`` raises a ``ValueError`` of its own,
+# before anything is sent: a URL it can't parse, or a header ``http.client``
+# won't put on the wire. The exception's text is left out, and the exception
+# is not chained, because for a refused header that text is the header:
+# ``Invalid header value b'Bearer <the token>'``. These messages are logged
+# and served to every user of the guide.
+UNSENDABLE = "{} request not sent: its URL or its credential is malformed"
 
 
 class ConsDbClient:
@@ -103,7 +117,7 @@ class ConsDbClient:
         req = Request(self.url, data=body, headers=headers, method="POST")
         try:
             with urlopen(req, timeout=self._timeout) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
+                raw = resp.read()
         except HTTPError as exc:
             detail = ""
             try:
@@ -113,6 +127,10 @@ class ConsDbClient:
             raise ConsDbError(f"ConsDB HTTP {exc.code}: {exc.reason} {detail}") from exc
         except (URLError, TimeoutError, OSError) as exc:
             raise ConsDbError(f"ConsDB unreachable: {exc}") from exc
+        except ValueError:
+            raise ConsDbError(UNSENDABLE.format("ConsDB")) from None
+        try:
+            payload = json.loads(raw.decode("utf-8"))
         except ValueError as exc:
             raise ConsDbError(f"ConsDB returned non-JSON: {exc}") from exc
         # A reply of the wrong shape is a ConsDbError, which the guide

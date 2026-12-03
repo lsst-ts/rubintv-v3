@@ -557,3 +557,13 @@ def test_missing_or_blank_token_file_means_no_token(tmp_path: Path) -> None:
     real = tmp_path / "real"
     real.write_text("gt-secret\n")
     assert read_token(real) == "gt-secret"
+
+
+def test_a_token_wrapped_over_lines_is_read_as_one(tmp_path: Path) -> None:
+    # A line break inside a token would have http.client refuse the header
+    # with an error that quotes the token; the breaks are dropped instead.
+    from lsst.ts.rubintv.data.consdb import read_token
+
+    wrapped = tmp_path / "wrapped"
+    wrapped.write_text("gt-sec\r\nret-\n tail\n")
+    assert read_token(wrapped) == "gt-secret-tail"

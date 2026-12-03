@@ -52,6 +52,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from lsst.ts.rubintv.data.consdb import UNSENDABLE
 from lsst.ts.rubintv.logging import get_logger
 
 log = get_logger(__name__)
@@ -222,12 +223,18 @@ def _zephyr_get(
     req = Request(url, headers=headers)
     try:
         with urlopen(req, timeout=timeout) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
+            raw = resp.read()
     except HTTPError as exc:
         if missing_ok and exc.code == 404:
             return None
         raise ZephyrError(f"Zephyr HTTP {exc.code}: {exc.reason}") from exc
-    except (URLError, TimeoutError, OSError, ValueError) as exc:
+    except (URLError, TimeoutError, OSError) as exc:
+        raise ZephyrError(f"Zephyr unreachable: {exc}") from exc
+    except ValueError:
+        raise ZephyrError(UNSENDABLE.format("Zephyr")) from None
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
         raise ZephyrError(f"Zephyr unreachable: {exc}") from exc
     if not isinstance(body, dict):
         raise ZephyrError("Zephyr returned an unexpected page")
@@ -275,10 +282,16 @@ def fetch_jira_names(
         req = Request(f"{search}?{urlencode(params)}", headers=headers)
         try:
             with urlopen(req, timeout=timeout) as resp:
-                page = json.loads(resp.read().decode("utf-8"))
+                raw = resp.read()
         except HTTPError as exc:
             raise JiraError(f"Jira HTTP {exc.code}: {exc.reason}") from exc
-        except (URLError, TimeoutError, OSError, ValueError) as exc:
+        except (URLError, TimeoutError, OSError) as exc:
+            raise JiraError(f"Jira unreachable: {exc}") from exc
+        except ValueError:
+            raise JiraError(UNSENDABLE.format("Jira")) from None
+        try:
+            page = json.loads(raw.decode("utf-8"))
+        except ValueError as exc:
             raise JiraError(f"Jira unreachable: {exc}") from exc
         if not isinstance(page, dict):
             raise JiraError("Jira returned an unexpected page")
