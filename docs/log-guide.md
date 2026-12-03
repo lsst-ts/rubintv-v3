@@ -406,6 +406,6 @@ worker pod.
 | `ddv.job.queued` | info | No worker was free, so a job was queued (`depth`). |
 | `ddv.job.started` | info | A job was sent to a worker. |
 | `ddv.job.unclaimed` | info | A result arrived for a browser that had gone. |
-| `ddv.job.dropped` | warning | The queue was full (512 jobs), so the oldest job was dropped. |
+| `ddv.job.dropped` | warning | The queue was full (512 jobs, or 32 MiB of them), so a job was dropped: the oldest one of the browser (`client_id`) with the most waiting. `depth` and `bytes` are what the queue holds afterwards. |
 </content>
 </invoke>
