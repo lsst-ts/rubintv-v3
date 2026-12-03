@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 458 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 461 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -285,7 +285,8 @@ it.
 Replaces v2's start-daemon.sh: the DDV client/worker relay, plus a
 start.sh entrypoint that builds DDV / installs exp_checker at container
 start (kept at container start, as in v2, so pod restarts pick up new
-DDV commits without an image rebuild).
+DDV commits without an image rebuild). Group 67 reworks how the relay
+hands out jobs and says which worker connections it takes.
 - `a0da1b3` Replace v2's start-daemon steps: DDV bridge, image-time
   subapp builds
 - `ec65201` Build DDV at container start again, not at image build
@@ -411,8 +412,8 @@ Safe to skim.
   `121fbdd`, `5adc9cf`, `f75546a`, `ba7d6a6`, `88abcfc`, `22596bc`,
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
-  `4c6f43b`, `ebb613c`, and the commit that noted the location without
-  its AWS profile.
+  `4c6f43b`, `ebb613c`, `ac1988f`, and the commit that noted the DDV
+  relay's one job at a time.
 
 ---
 
@@ -717,6 +718,7 @@ Facts learned from the real phalanx/USDF deployment, each small.
   environment
 - `35ab80a` Don't mount DDV from a half-built Flutter bundle
 - `db9f323` Keep a DDV worker busy after its client disconnects mid-job
+  (group 67 reworks the hand-out this patched)
 - `20567ba` Build the web DDV (rubintv-ddv) at container start instead of
   the Flutter app (the runtime image carries Node 24 instead of the
   Flutter SDK)
@@ -1608,6 +1610,38 @@ two `test_proxy_threads_` tests in `tests/test_s3_pool.py`.
   response has begun, with status 500 and the exception's type in
   `error`; uvicorn's plain-text traceback, which carries no request
   id, follows it
+
+### 67. A DDV relay that gives a worker one job at a time
+The same review drove the relay with one worker and saw the worker
+sent a second job while it still held the first: the relay
+(group 24) chose an idle worker and awaited the send before marking it
+busy, and marked a finished worker idle before its result had gone
+out. From then on each reply was taken for the wrong job and shown to
+the wrong browser. It also read that the worker endpoint is under the
+prefix the ingress routes. Review `_dispatch`, `_assign` and `_finish`
+in `ws/ddv.py`, then `_proxy_headers` and the top of `handle_worker`.
+The tests are the last three in `tests/test_ddv_ws.py`, the three from
+`test_job_a_dead_worker_never_got_keeps_its_place_in_the_queue` to
+`test_worker_dropped_twice_is_logged_once`, and
+`test_worker_connection_through_a_proxy_is_refused`.
+- `eec6661` Hand a DDV worker one job at a time, in the order jobs
+  arrived. Every job joins one queue and only `_assign` hands work
+  out, picking an idle worker and marking it busy with no `await`
+  between, so a job that arrives while a worker is idle but older jobs
+  wait goes behind them. `_finish` frees the worker and assigns the
+  next job before it relays the result: results are large, and a
+  browser slow to take one no longer holds up the queue. A job whose
+  send fails goes back to the head of the queue unless its client has
+  left
+- `7d3fec8` Refuse a DDV worker connection that came through a proxy.
+  Worker pods connect to the Service directly, so a worker handshake
+  that carries `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`,
+  `Forwarded` or `X-Auth-Request-User` is closed before it is accepted
+  (an HTTP 403) and logged as `ddv.worker.refused`. `Origin` is not on
+  the list: the workers' WebSocket library sends one. Against a real
+  uvicorn, a handshake with either kind of header got the 403 and a
+  direct one with an `Origin` still relayed a job. The operator guide
+  has a "DDV workers" section
 
 ---
 
