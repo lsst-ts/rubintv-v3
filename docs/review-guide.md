@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 463 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 465 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -412,8 +412,8 @@ Safe to skim.
   `121fbdd`, `5adc9cf`, `f75546a`, `ba7d6a6`, `88abcfc`, `22596bc`,
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
-  `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, and the commit that noted
-  the refusal of other sites' requests.
+  `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, and the commit
+  that noted the check on DDV's page.
 
 ---
 
@@ -1642,6 +1642,15 @@ The tests are the last three in `tests/test_ddv_ws.py`, the three from
   uvicorn, a handshake with either kind of header got the 403 and a
   direct one with an `Origin` still relayed a job. The operator guide
   has a "DDV workers" section
+- `3fd5be1` (later) Have a browser check DDV's page for a newer build on
+  every visit. DDV is rebuilt whenever the pod starts and each build
+  names its bundles afresh, but the mount sent no `Cache-Control`, so a
+  browser could reuse the `index.html` it had and ask for bundles that
+  were gone. `_DdvFiles` in `subapps/mount.py` sends `no-cache` with
+  the HTML, a 304 included, as the main app's index does; the bundles
+  under `assets/` are left to the browser's cache. The test is
+  `test_ddv_page_is_checked_for_a_newer_build_on_every_visit` in
+  `tests/test_subapps.py`
 
 ### 68. Requests a browser sends for another site's page
 The same review posted an admin action as a form from another host
