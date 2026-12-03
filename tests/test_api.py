@@ -329,6 +329,20 @@ def test_control_key_allowed_covers_the_namespace_and_configured_keys() -> None:
     # A configured key outside it stays writable.
     assert control_key_allowed(state, "SITE_AOS") is True
     assert control_key_allowed(state, "CLUSTER_STATUS_SFMSET0") is False
+    # A readback is the analysis side's to write, wherever its control sits.
+    assert control_key_allowed(state, "RUBINTV_CONTROL_AOS_PIPELINE_READBACK") is False
+    assert control_key_allowed(state, "SITE_AOS_READBACK") is False
+
+
+def test_admin_control_set_rejects_a_readback_key(seeded_client: TestClient) -> None:
+    # Writing a control's readback would forge the cluster's acknowledgement
+    # of it on the Admin page; refused 400 like any key outside the bound.
+    resp = seeded_client.post(
+        "/api/admin/controls/set",
+        json={"key": "RUBINTV_CONTROL_AOS_PIPELINE_READBACK", "value": "TIE"},
+        headers={"X-Auth-Request-User": "tester"},
+    )
+    assert resp.status_code == 400
 
 
 def test_admin_reset_head_node_503_without_redis(seeded_client: TestClient) -> None:
