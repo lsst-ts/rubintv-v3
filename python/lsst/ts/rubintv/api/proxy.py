@@ -28,6 +28,12 @@ it. The URL-provided filename is treated as a *download name suggestion*
 and returned via ``Content-Disposition`` so saved files include channel,
 date and seq for the user.
 
+The bucket's objects are served from the app's own origin, so a response
+must never be one a browser would run as a page there. The type sent is
+one of a fixed list of media types and is taken from the stored object,
+never from the URL; anything else is sent as a download
+(``_media_type_for``).
+
 Caching uses ETag revalidation (honour ``If-None-Match`` -> 304) rather
 than ``immutable``, since even historical images can theoretically be
 replaced. Range requests are passed through for video scrubbing.
@@ -40,7 +46,6 @@ app, or another location's media, needs.
 
 from __future__ import annotations
 
-import mimetypes
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, TypedDict
 
@@ -77,6 +82,35 @@ router = APIRouter()
 
 # Cache an hour, allow serving stale for a day while revalidating.
 _CACHE_CONTROL = "public, max-age=3600, stale-while-revalidate=86400"
+
+
+# The types a proxied object may be served as, by the stored key's
+# extension. A browser shows each of these without running anything the
+# file holds.
+_MEDIA_TYPES = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "gif": "image/gif",
+    "webp": "image/webp",
+    "avif": "image/avif",
+    "mp4": "video/mp4",
+    "webm": "video/webm",
+    "mov": "video/quicktime",
+    "pdf": "application/pdf",
+    "json": "application/json",
+    "txt": "text/plain",
+    "svg": "image/svg+xml",
+}
+_SERVABLE_TYPES = frozenset(_MEDIA_TYPES.values())
+_SVG = "image/svg+xml"
+_DOWNLOAD_ONLY = "application/octet-stream"
+
+# An SVG is a document: opened in its own tab it runs the scripts it holds,
+# with the app's origin. This policy has the browser draw it and nothing
+# more. (Inside an <img> an SVG never runs scripts, and the header isn't
+# consulted there.)
+_INERT_DOCUMENT = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 
 class ConditionalArgs(TypedDict, total=False):
@@ -142,7 +176,9 @@ async def proxy_object(
 
     # Build a stable download name so files saved by the browser identify
     # camera/channel/date/seq (e.g. allsky_stills_2026-05-28_000966.jpg).
-    out_ext = ext if ext is not None else key.rsplit(".", 1)[-1]
+    # The extension is the stored object's: the URL's only steers the lookup
+    # above, and the object found may be of another kind.
+    out_ext = _key_ext(key) or ext or "bin"
     download_name = f"{camera.name}_{channel}_{date}_{seq}.{out_ext}"
     return _stream_object(
         threads,
@@ -268,22 +304,28 @@ async def proxy_night_report_plot(
     )
 
 
-def _media_type_for(obj: GetObjectResult, download_name: str) -> str:
-    """Pick the response content type.
+def _key_ext(key: str) -> str | None:
+    """The extension of a key's last segment, lower-cased, if it has one."""
+    name = key.rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[-1].lower() if "." in name else None
 
-    S3 objects are often stored with a generic ``application/octet-stream``
-    ContentType (the uploader didn't set one), which makes browsers *download*
-    an image rather than render it inline. Prefer a type guessed from the
-    filename extension so images/videos open in a new tab; fall back to S3's
-    stored type only when the extension is unknown.
+
+def _media_type_for(obj: GetObjectResult, key: str) -> str:
+    """Pick the response content type: a servable media type, or a download.
+
+    The stored ``ContentType`` is the producer's word and wins when it names
+    a servable type. Otherwise the type follows the stored key's extension:
+    S3 objects are often stored as a generic ``application/octet-stream``
+    (the uploader set none), which would make a browser download an image
+    rather than show it. A type outside ``_SERVABLE_TYPES``, whether stored
+    or implied by the extension, is never sent: ``text/html`` and the like
+    would run as a page of this app. Such an object goes out as
+    ``_DOWNLOAD_ONLY``, which ``_stream_object`` marks as an attachment.
     """
-    guessed, _ = mimetypes.guess_type(download_name)
-    stored = obj.get("ContentType", "")
-    # S3/moto report an unset type as "application/octet-stream" or
-    # "binary/octet-stream"; both make browsers download rather than render.
-    if stored and not stored.endswith("octet-stream"):
+    stored = obj.get("ContentType", "").split(";", 1)[0].strip().lower()
+    if stored in _SERVABLE_TYPES:
         return stored
-    return guessed or stored or "application/octet-stream"
+    return _MEDIA_TYPES.get(_key_ext(key) or "", _DOWNLOAD_ONLY)
 
 
 def _stream_object(
@@ -300,18 +342,26 @@ def _stream_object(
 
     The body is read, and closed, on the location's ``threads``.
     ``download_name`` is offered via ``Content-Disposition`` so saved files
-    have a meaningful name. The status is 206 only when S3 actually honoured
+    have a meaningful name. The type comes from ``_media_type_for``, and
+    ``nosniff`` holds the browser to it: a file that isn't what its type
+    says fails to show, where a guess at its contents could make a page of
+    it. The status is 206 only when S3 actually honoured
     the range (it returned a ``ContentRange``); a request that carried a Range
     header S3 ignored — e.g. a syntactically-odd range on a full-body reply —
     must be a plain 200, not a 206 with no ``Content-Range`` (which is
     protocol-invalid and breaks range-aware clients).
     """
+    media_type = _media_type_for(obj, key)
+    disposition = "attachment" if media_type == _DOWNLOAD_ONLY else "inline"
     headers = {
         "Cache-Control": _CACHE_CONTROL,
         "ETag": obj.get("ETag", ""),
         "Accept-Ranges": "bytes",
-        "Content-Disposition": f'inline; filename="{download_name}"',
+        "Content-Disposition": f'{disposition}; filename="{download_name}"',
+        "X-Content-Type-Options": "nosniff",
     }
+    if media_type == _SVG:
+        headers["Content-Security-Policy"] = _INERT_DOCUMENT
     served_partial = "ContentRange" in obj
     if served_partial:
         headers["Content-Range"] = obj["ContentRange"]
@@ -324,7 +374,7 @@ def _stream_object(
     return StreamingResponse(
         threads.iterate(location, _iter_body(client, bucket, key, obj)),
         status_code=status_code,
-        media_type=_media_type_for(obj, download_name),
+        media_type=media_type,
         headers=headers,
         # Explicitly release the S3 streaming body when the response
         # finishes — including when the browser aborts (video scrub / tab
