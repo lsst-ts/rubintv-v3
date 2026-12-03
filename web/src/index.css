@@ -3,7 +3,22 @@
  * palettes toggle via [data-theme] on <html>; "system" follows the OS. White /
  * charcoal structure, teal accent, IBM Plex data + Space Grotesk display. */
 
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+/* The three families are bundled with the app (the @fontsource packages),
+ * so a page never waits on another site for its fonts: the summit has to
+ * draw with its outside link down. Each file below declares one weight in
+ * every script the family covers, split by unicode-range, so a browser
+ * fetches only the scripts a page uses. Their licence (OFL 1.1) ships as
+ * public/licenses/fonts-OFL.txt. */
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+@import '@fontsource/ibm-plex-mono/600.css';
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-sans/700.css';
+@import '@fontsource/space-grotesk/500.css';
+@import '@fontsource/space-grotesk/600.css';
+@import '@fontsource/space-grotesk/700.css';
 
 /* ── Light palette (default) ───────────────────────────────────────────── */
 :root {
