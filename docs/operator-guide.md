@@ -40,6 +40,7 @@ from the YAML at `RUBINTV_MODELS_PATH`.
 | `RUBINTV_EXP_CHECKER_MODULE`  | `lsst.ts.exp_checker`      | Import path of the exp_checker package (must expose `create_app()` or an `app`). |
 | `RUBINTV_ALLOW_ADMIN_WILDCARD` | `false`                   | Let an `admin_for: ["*"]` wildcard grant admin to any authenticated user. Off so a pod booted with the wrong site grants admin to nobody. |
 | `RUBINTV_TRUSTED_ORIGINS`     | unset                      | Extra origins (`https://host[:port]`, comma-separated) whose pages may post to the app and open its WebSockets. Needed only behind a proxy that rewrites `Host`; see "Requests from other sites". |
+| `RUBINTV_FRAME_ANCESTORS`     | unset                      | Extra origins (`https://host[:port]`, comma-separated) whose pages may show the app in a frame. Pages on the app's own hostname always may; see "Requests from other sites". |
 | `RUBINTV_WITNESS_DETECTOR_KEY` | `RUBINTV_CONTROL_WITNESS_DETECTOR` | Redis control key the admin "Witness Detector" box writes to. |
 | `RUBINTV_RESET_HEAD_NODE_KEY` | `RUBINTV_CONTROL_RESET_HEAD_NODE` | Redis control key the admin "Reset Head Node" button writes to. |
 | `RUBINTV_RESET_HEAD_NODE_VALUE` | `1`                      | Value written to that key to trigger the reset.               |
@@ -245,6 +246,15 @@ If the app's own pages are refused (every admin action fails and no page
 goes live), something in front of the app rewrites `Host`. The ingress
 doesn't. Put the address users type, as `https://host`, in
 `RUBINTV_TRUSTED_ORIGINS`.
+
+The app's pages can be shown in a frame only by a page on the app's own
+hostname (`Content-Security-Policy: frame-ancestors 'self'`), so another
+site can't lay the Admin page under its own and have an admin click
+through to it. LOVE, which embeds `?headerless` views, is served from the
+same hostname as RubinTV on the Science Platform
+(`summit-lsp.lsst.codes/love` at the summit) and so is let through. If a
+display that embeds RubinTV from another hostname shows an empty frame,
+add that page's origin to `RUBINTV_FRAME_ANCESTORS`.
 
 ### DDV workers
 
