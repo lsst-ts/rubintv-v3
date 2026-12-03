@@ -590,6 +590,33 @@ def test_correlation_header_generated() -> None:
         assert resp.headers.get("X-Request-ID")
 
 
+def test_spa_page_may_only_be_framed_by_its_own_origin(tmp_path: Path) -> None:
+    # Every way the shell is served carries the policy: a page elsewhere
+    # can't frame the app (and so can't lay Admin under its own content).
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><div id=root></div>")
+
+    with run_app(spa_dist=dist) as client:
+        for path in ("http://testserver/rubintv", "/", "/summit/lsstcam?headerless"):
+            policy = client.get(path).headers["Content-Security-Policy"]
+            assert policy == "frame-ancestors 'self'", path
+
+
+def test_spa_page_lists_the_extra_origins_allowed_to_frame_it(tmp_path: Path) -> None:
+    # RUBINTV_FRAME_ANCESTORS adds embedders on other hostnames. An entry
+    # that isn't a bare origin is left out, so it can't add a directive.
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><div id=root></div>")
+    listed = "https://love.example, http://display.example:8080 ,'none'; script-src *"
+
+    with run_app(spa_dist=dist, frame_ancestors=listed) as client:
+        assert client.get("/").headers["Content-Security-Policy"] == (
+            "frame-ancestors 'self' https://love.example http://display.example:8080"
+        )
+
+
 def test_spa_served_with_catch_all(tmp_path: Path) -> None:
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)

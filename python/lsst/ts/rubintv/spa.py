@@ -33,6 +33,12 @@ catch-all is not installed.
 One image serves every deployment, whatever its prefix, so the build can't
 know where it lives: Vite builds with a relative base (``./``) and
 ``index.html`` is rewritten as it is served (:func:`render_index`).
+
+The page is sent with a ``frame-ancestors`` policy, so only pages of the
+app's own origin (and any listed in ``RUBINTV_FRAME_ANCESTORS``) can show
+it in a frame. A page elsewhere could otherwise lay the Admin page,
+invisible, under something of its own and have a logged-in admin click
+through to it.
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -90,13 +97,15 @@ def mount_spa(
     dist_dir: Path | None,
     prefix: str = "",
     instance_env: str = "prod",
+    frame_ancestors: Iterable[str] = (),
 ) -> bool:
     """Serve the SPA from ``dist_dir``; returns True if mounted.
 
     The app is served beneath ``prefix`` (e.g. ``/rubintv``), so the catch-all
     and the hashed-asset mount live there too, and ``index.html`` is rendered
     once here to request its assets at ``{prefix}/assets`` and to tell the SPA
-    its prefix and ``instance_env``.
+    its prefix and ``instance_env``. ``frame_ancestors`` are the origins,
+    besides the app's own, whose pages may show it in a frame.
     """
     if dist_dir is None or not (dist_dir / "index.html").is_file():
         log.info("spa.skip", reason="no build directory", dir=str(dist_dir))
@@ -115,8 +124,19 @@ def mount_spa(
     # (now 404) and the page would break until a hard refresh. no-cache forces
     # revalidation so a new deploy is picked up. (The hashed /assets are
     # content-addressed and safe for the browser to keep.)
+    #
+    # Views opened with ?headerless are made to be framed (LOVE does). At
+    # the summit LOVE is served from the app's own hostname, so 'self' lets
+    # it through; an embedder elsewhere has to be listed.
+    headers = {
+        "Cache-Control": "no-cache",
+        "Content-Security-Policy": " ".join(
+            ["frame-ancestors", "'self'", *frame_ancestors]
+        ),
+    }
+
     def _index_response() -> HTMLResponse:
-        return HTMLResponse(index, headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(index, headers=headers)
 
     # A visit to the bare prefix (e.g. /rubintv) must also serve the SPA; the
     # catch-all below only matches paths *under* the prefix.

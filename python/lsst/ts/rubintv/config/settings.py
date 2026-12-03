@@ -29,6 +29,7 @@ by :mod:`rubintv.config.loader`.
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -311,6 +312,20 @@ class Settings(BaseSettings):
     def trusted_origin_list(self) -> list[str]:
         """``trusted_origins`` split into its entries."""
         return [o.strip() for o in self.trusted_origins.split(",") if o.strip()]
+
+    frame_ancestors: str = ""
+    """Origins besides the app's own whose pages may show the app in a
+    frame, comma-separated (``https://host[:port]``). Empty wherever the
+    embedding page shares the app's hostname, as LOVE does at the summit
+    (``summit-lsp.lsst.codes/love``); see :mod:`lsst.ts.rubintv.spa`."""
+
+    @property
+    def frame_ancestor_list(self) -> list[str]:
+        """``frame_ancestors`` split into its entries. An entry that isn't
+        a bare origin is left out: a stray ``;`` would otherwise start
+        another directive in the policy it is written into."""
+        entries = (o.strip() for o in self.frame_ancestors.split(","))
+        return [o for o in entries if re.fullmatch(r"https?://[\w.\-:\[\]*]+", o)]
 
     witness_detector_key: str = "RUBINTV_CONTROL_WITNESS_DETECTOR"
     """Redis control key the admin 'Witness Detector' box writes to."""
