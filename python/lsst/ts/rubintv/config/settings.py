@@ -299,6 +299,19 @@ class Settings(BaseSettings):
     *nobody* rather than everybody. Open dev/test deployments that genuinely
     want the wildcard set ``RUBINTV_ALLOW_ADMIN_WILDCARD=true`` explicitly."""
 
+    trusted_origins: str = ""
+    """Origins besides the app's own whose pages may post to it and open
+    its WebSockets, comma-separated (``https://host[:port]``). Empty in
+    every deployment as shipped: the app recognises its own origin from the
+    ``Host`` header, which the ingress passes on. It is for a proxy that
+    rewrites ``Host``, behind which the app would refuse its own pages (see
+    :mod:`lsst.ts.rubintv.cross_site`)."""
+
+    @property
+    def trusted_origin_list(self) -> list[str]:
+        """``trusted_origins`` split into its entries."""
+        return [o.strip() for o in self.trusted_origins.split(",") if o.strip()]
+
     witness_detector_key: str = "RUBINTV_CONTROL_WITNESS_DETECTOR"
     """Redis control key the admin 'Witness Detector' box writes to."""
 

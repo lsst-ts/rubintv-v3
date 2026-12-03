@@ -47,6 +47,7 @@ from lsst.ts.rubintv.api import (
 )
 from lsst.ts.rubintv.config.loader import load_models
 from lsst.ts.rubintv.config.settings import Settings, get_settings
+from lsst.ts.rubintv.cross_site import CrossSiteMiddleware
 from lsst.ts.rubintv.data.blocknames import (
     INTERIM_ISSUE_NAMES,
     BlockNameService,
@@ -394,6 +395,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Re-bind the lifespan now that settings are on app.state.
     app.router.lifespan_context = lifespan
 
+    # Refuse what another site's page sends through a logged-in user's
+    # browser. Added first, which puts it innermost: a refusal then shows in
+    # the access log like any other response.
+    app.add_middleware(
+        CrossSiteMiddleware, trusted_origins=settings.trusted_origin_list
+    )
     app.add_middleware(CorrelationMiddleware)
     # metadata.json responses can exceed 10 MB; gzip drops that several
     # times over for the wire. Text only: media passes through untouched.

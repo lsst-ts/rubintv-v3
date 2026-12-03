@@ -39,6 +39,7 @@ from the YAML at `RUBINTV_MODELS_PATH`.
 | `RUBINTV_EXP_CHECKER_ENABLED` | `false`                    | Mount the `exp_checker` sub-app at `/exp_checker`. In the image this also makes the entrypoint install it (see below). |
 | `RUBINTV_EXP_CHECKER_MODULE`  | `lsst.ts.exp_checker`      | Import path of the exp_checker package (must expose `create_app()` or an `app`). |
 | `RUBINTV_ALLOW_ADMIN_WILDCARD` | `false`                   | Let an `admin_for: ["*"]` wildcard grant admin to any authenticated user. Off so a pod booted with the wrong site grants admin to nobody. |
+| `RUBINTV_TRUSTED_ORIGINS`     | unset                      | Extra origins (`https://host[:port]`, comma-separated) whose pages may post to the app and open its WebSockets. Needed only behind a proxy that rewrites `Host`; see "Requests from other sites". |
 | `RUBINTV_WITNESS_DETECTOR_KEY` | `RUBINTV_CONTROL_WITNESS_DETECTOR` | Redis control key the admin "Witness Detector" box writes to. |
 | `RUBINTV_RESET_HEAD_NODE_KEY` | `RUBINTV_CONTROL_RESET_HEAD_NODE` | Redis control key the admin "Reset Head Node" button writes to. |
 | `RUBINTV_RESET_HEAD_NODE_VALUE` | `1`                      | Value written to that key to trigger the reset.               |
@@ -372,8 +373,48 @@ The header is trusted because the only route in from outside is the
 chart's GafaelfawrIngress, which requires a login over the whole path
 prefix and overwrites any `X-Auth-Request-User` a client sends. Anything
 that reaches the pod's Service directly from inside the cluster bypasses
-Gafaelfawr and could set the header itself. The app is embargoed and not
-publicly reachable; there is no other auth layer.
+Gafaelfawr: it could set the header itself, or read the app with no login
+at all. The app can't tell such a caller from the ingress, so the
+deployment has to keep it out. The chart needs a NetworkPolicy on the
+frontend pod that admits port 8080 only from the ingress pods (those
+labelled `gafaelfawr.lsst.io/ingress: "true"`, the rule other Phalanx
+applications carry) and from the chart's own DDV worker pods. The app is
+embargoed and not publicly reachable; there is no other auth layer.
+
+### Requests from other sites
+
+The login is a cookie, and a browser sends it with every request for the
+app, whichever page makes the request. Gafaelfawr turns away cross-origin
+requests that a browser asks leave for first (CORS preflights) from
+anywhere outside the Science Platform, but passes the ones a browser
+sends unasked, a form post or a WebSocket handshake, and
+[leaves those to the app](https://gafaelfawr.lsst.io/user-guide/cors.html).
+Unchecked, a page on any other site could post an admin action, or open
+the WebSocket, through the browser of a logged-in user who opened it.
+
+So the app refuses what a browser marks as coming from another origin:
+
+- any request that isn't a `GET`, `HEAD` or `OPTIONS`, with a 403;
+- any WebSocket handshake, also with a 403.
+
+The browser's `Sec-Fetch-Site` header decides it; without one, the
+`Origin` header must name the `Host` the request was sent to. A page can
+set neither. The test is the exact origin, so a page on another host of
+the same domain (`*.stanford.edu`, `*.lsst.codes`) is refused too. A
+request with neither header is not from a browser (a script with a token,
+`curl`) and passes. A DDV worker passes too: it sends an `Origin` built
+from the address it connects to, which is its `Host`. Each refusal logs
+`http.cross_site_refused` with the `origin`, the `path` and the `user`.
+This covers the sub-apps as well.
+
+It can't tell the app's pages from those of another application served
+on the same hostname, as the Science Platform's other applications are
+unless the platform gives them subdomains of their own.
+
+If the app's own pages are refused (every admin action fails and no page
+goes live), something in front of the app rewrites `Host`. The ingress
+doesn't. Put the address users type, as `https://host`, in
+`RUBINTV_TRUSTED_ORIGINS`.
 
 ### DDV workers
 

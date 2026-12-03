@@ -170,6 +170,11 @@ the public address rather than the Service, or a user trying the path.
 has `reason: no_user`, no login is reaching the app at all, which points at
 the ingress rather than the admin list.
 
+**Every admin action fails and pages never go live.** If the log fills
+with `http.cross_site_refused` naming the app's own address as `origin`,
+a proxy in front of the app is rewriting the `Host` header; set
+`RUBINTV_TRUSTED_ORIGINS` (operator guide, "Requests from other sites").
+
 ## Catalogue
 
 Grouped by area. Where an event is logged at two levels, both are given.
@@ -185,6 +190,7 @@ Grouped by area. Where an event is logged at two levels, both are given.
 | `config.admin_wildcard_disabled` | warning | The site's `admin_for` contains `*` but `RUBINTV_ALLOW_ADMIN_WILDCARD` isn't set, so the wildcard is ignored. Usually a pod started with the wrong `RUBINTV_SITE`. |
 | `logging.level.unknown` | warning | `RUBINTV_LOG_LEVEL` isn't a level name; logging at `INFO` instead. |
 | `http.request` | info / debug | One HTTP request: `method`, `path`, `status`, `duration_ms` (to the response headers) and `bytes` (before compression, except for a whole metadata document from `/metadata/{date}/changes`, which is kept compressed), and who sent it: `client` (the peer: in the cluster, the ingress or an in-cluster caller), `forwarded_for` (the `X-Forwarded-For` header, `null` without one) and `user_agent`. The access log; uvicorn's own is switched off. `debug` for routine traffic that succeeded: the kubelet's probes (user agent `kube-probe/`) and `/api/health/status`, which each open camera page polls every 5 s. Anything else, and any response of 400 or above, is `info`. A request that ended in an error no handler caught is logged with `status` 500, `bytes` `null` and `error`, the exception's type; uvicorn's plain-text traceback follows it. |
+| `http.cross_site_refused` | warning | A request was refused (HTTP 403) because a browser sent it for a page on another origin: a post, or a WebSocket handshake (`kind` is `http` or `websocket`). `origin` is the page's origin, `path` what it asked for, `method` the HTTP method (`null` for a WebSocket) and `user` the logged-in user whose browser sent it. A stray one is another site's page at work in that user's browser; the app's own pages being refused, all with the app's address as `origin`, means a proxy is rewriting `Host`: see `RUBINTV_TRUSTED_ORIGINS` in the operator guide. |
 
 ### S3 clients
 
