@@ -23,10 +23,16 @@ export default defineConfig(({ command }) => ({
       // also serves them under the prefix).
       [`${DEV_BASE}api`]: {
         target: `http://localhost:${BACKEND_PORT}`,
-        changeOrigin: true,
+        // No changeOrigin, here or on the WebSocket below: the backend
+        // must see the Host the browser used. It refuses a post or a
+        // WebSocket whose Origin isn't that Host (cross_site.py), which is
+        // also what stops another site's page, open in this browser, from
+        // posting through this proxy as the user injected below.
+        //
         // In deployment Gafaelfawr injects the authenticated user; locally
         // there is no auth proxy, so inject one here or the admin gate 403s
-        // every write (local's admin_for is "*" = any authenticated user).
+        // every write. The user is an admin only if the backend runs with
+        // RUBINTV_ALLOW_ADMIN_WILDCARD=true (local's admin_for is "*").
         headers: {
           "X-Auth-Request-User": process.env.RUBINTV_DEV_USER ?? "localdev",
         },
@@ -46,7 +52,6 @@ export default defineConfig(({ command }) => ({
       [`${DEV_BASE}ws`]: {
         target: `ws://localhost:${BACKEND_PORT}`,
         ws: true,
-        changeOrigin: true,
       },
     },
   },
