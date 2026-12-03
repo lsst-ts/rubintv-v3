@@ -375,6 +375,28 @@ that reaches the pod's Service directly from inside the cluster bypasses
 Gafaelfawr and could set the header itself. The app is embargoed and not
 publicly reachable; there is no other auth layer.
 
+### DDV workers
+
+DDV's analysis workers connect to `{prefix}/internal/ddv/worker`
+(`/rubintv/internal/ddv/worker` by default) and are handed the jobs that
+browsers send; what a worker replies is shown to the browser that asked.
+Workers must connect straight to the pod's Service from inside the cluster
+(`ws://rubintv:8080/...`, as the chart's worker script does), never through
+the ingress.
+
+The path is under the prefix, so the ingress routes it like any other. The
+app therefore refuses a worker connection that came through a proxy: one
+whose handshake carries `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`,
+`Forwarded` or `X-Auth-Request-User`, which the ingress adds and a caller
+beyond it can't remove. The caller gets an HTTP 403 and the app logs
+`ddv.worker.refused` with the headers found and the `user`. A logged-in
+user's browser, or a script holding their token, can't register as a
+worker.
+
+As with the admin header, this does not stop a pod inside the cluster that
+reaches the Service directly. If a real worker is refused, something sits
+between it and the Service: point it at the Service itself.
+
 ## Running
 
 Dev:

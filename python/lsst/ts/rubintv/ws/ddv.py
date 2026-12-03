@@ -33,6 +33,9 @@ module is the switchboard between the two:
   wait in a queue. A worker's next message is treated as the completion of
   its current job and is relayed back to the originating client, and the
   worker takes the oldest queued job.
+- Workers connect straight to this service from inside the cluster. A
+  worker connection that arrived through a reverse proxy (the public
+  ingress) is refused: see ``_proxy_headers``.
 
 The relay is deliberately protocol-agnostic: messages are opaque text
 frames, one request and one response per job (matching the v2 contract the
@@ -60,6 +63,38 @@ _CLIENT_GONE = "Client disconnected"
 # process runs out of memory. At the cap, the oldest queued job is dropped (its
 # client can retry) so newer work still gets through.
 _MAX_QUEUE_DEPTH = 512
+
+# Headers a reverse proxy adds to the requests it forwards, and a caller
+# beyond it can't take off again: the ingress controller's forwarding
+# headers, and the login Gafaelfawr attaches. Worker pods reach the Service
+# directly, so none of these is ever on a real worker's handshake.
+_PROXY_HEADERS = (
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-real-ip",
+    "forwarded",
+    "x-auth-request-user",
+)
+
+# WebSocket close code for a connection refused on policy grounds. Sent
+# before the handshake is accepted, so the caller sees an HTTP 403.
+_POLICY_VIOLATION = 1008
+
+
+def _proxy_headers(socket: WebSocket) -> list[str]:
+    """The headers on this handshake that show it came through a proxy.
+
+    The worker endpoint sits under the app's path prefix, which the public
+    ingress routes whole, so a logged-in browser can reach it. A worker is
+    handed other people's jobs and its replies are shown to them, so only
+    the worker pods may connect, and they never come through the ingress.
+    Anything that does carries these headers and is turned away.
+
+    This closes the route in from outside. A pod inside the cluster that
+    can reach the Service directly is not stopped by it; that takes a
+    NetworkPolicy on the deployment.
+    """
+    return [name for name in _PROXY_HEADERS if name in socket.headers]
 
 
 @dataclass
@@ -128,6 +163,16 @@ class DdvBridge:
 
     async def handle_worker(self, socket: WebSocket) -> None:
         """Serve one worker-pod connection for its lifetime."""
+        proxied = _proxy_headers(socket)
+        if proxied:
+            log.warning(
+                "ddv.worker.refused",
+                reason="proxied",
+                headers=proxied,
+                user=socket.headers.get("x-auth-request-user"),
+            )
+            await socket.close(code=_POLICY_VIOLATION)
+            return
         await socket.accept()
         worker = _Worker(str(uuid.uuid4()), socket)
         self._workers[worker.conn_id] = worker

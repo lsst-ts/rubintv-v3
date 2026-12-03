@@ -161,7 +161,9 @@ read back by poll alone, up to 10 seconds late.
 **DDV doesn't load or hangs.** `subapp.skip` and `subapp.mount.failed`
 say why DDV wasn't served. With it served, `ddv.worker.connected` shows the
 analysis worker is attached; `ddv.job.dropped` and `ddv.worker.lost_job`
-are requests that were lost.
+are requests that were lost. `ddv.worker.refused` is a worker connection
+turned away because it came through the ingress: a real worker pointed at
+the public address rather than the Service, or a user trying the path.
 
 **Who did what.** Every admin action logs an `admin.*` event with the
 `user` who made it. A refused one logs `admin.denied`; if every refusal
@@ -389,6 +391,7 @@ worker pod.
 |---|---|---|
 | `ddv.worker.connected` | info | A worker connected. Without one, DDV jobs queue. |
 | `ddv.worker.disconnected` | info | A worker disconnected. |
+| `ddv.worker.refused` | warning | A worker connection was refused (HTTP 403) because it came through a proxy; `headers` lists the proxy headers found and `user` is the login, if any. Workers must connect to the Service directly. |
 | `ddv.worker.lost_job` | warning | A worker disconnected mid-job; that job is lost. |
 | `ddv.worker.send_failed` | warning | A job couldn't be sent to a worker, which has gone. The job goes back to the head of the queue. |
 | `ddv.client.connected` | info | A browser connected. |

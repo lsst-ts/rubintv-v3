@@ -432,7 +432,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # build (DDV_CLIENT_WS_ADDRESS, default rubintv/ws/ddv, plus /client).
     # Worker pods connect on the internal endpoint (v2 served this
     # at the unprefixed /ws/worker; the pods' target URL is deployment
-    # config, updated alongside this app).
+    # config, updated alongside this app). That endpoint is under the
+    # prefix, which the public ingress routes, so the bridge refuses a
+    # worker handshake that came through a proxy.
     ddv_bridge = DdvBridge()
     app.state.ddv_bridge = ddv_bridge
 
