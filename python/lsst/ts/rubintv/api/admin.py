@@ -46,7 +46,7 @@ from lsst.ts.rubintv.api.schemas import (
 )
 from lsst.ts.rubintv.build_info import commit_date, git_sha, is_release
 from lsst.ts.rubintv.config.models import Location
-from lsst.ts.rubintv.data.redis_inputs import RedisUnavailable
+from lsst.ts.rubintv.data.redis_inputs import READBACK_SUFFIX, RedisUnavailable
 from lsst.ts.rubintv.logging import get_logger
 from lsst.ts.rubintv.state import AppState
 from pydantic import BaseModel
@@ -257,7 +257,13 @@ def control_key_allowed(state: AppState, key: str) -> bool:
     cluster consumes, such as its stream or status keys. Writes are confined
     to the ``RUBINTV_CONTROL_`` namespace (where V2's free-form box wrote,
     by prefixing what was typed) plus any configured key outside it.
+
+    A ``*_READBACK`` key is never writable, though it sits in the namespace:
+    it is the analysis side's acknowledgement of a control, and one written
+    from here would show on the Admin page as a setting the cluster took up.
     """
+    if key.endswith(READBACK_SUFFIX):
+        return False
     return key.startswith(_CONTROL_PREFIX) or key in allowed_control_keys(state)
 
 
@@ -310,7 +316,7 @@ async def set_site_control(
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, f"control key not permitted: {body.key}"
         )
-    log.info("admin.control.set", user=user or "?", key=body.key)
+    log.info("admin.control.set", user=user or "?", key=body.key, value=body.value)
     return await _set_redis(state, body.key, body.value)
 
 
@@ -318,10 +324,12 @@ async def set_site_control(
 async def set_witness_detector(
     body: ControlValue,
     state: AppState = Depends(get_app_state),
-    _user: str = Depends(require_site_admin),
+    user: str = Depends(require_site_admin),
 ) -> AdminActionOut:
     """Write the witness-detector value to its configured control key."""
-    return await _set_redis(state, state.settings.witness_detector_key, body.value)
+    key = state.settings.witness_detector_key
+    log.info("admin.control.set", user=user or "?", key=key, value=body.value)
+    return await _set_redis(state, key, body.value)
 
 
 @router.post("/admin/reset-head-node", response_model=AdminActionOut)
