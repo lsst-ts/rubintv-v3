@@ -390,7 +390,7 @@ worker pod.
 | `ddv.worker.connected` | info | A worker connected. Without one, DDV jobs queue. |
 | `ddv.worker.disconnected` | info | A worker disconnected. |
 | `ddv.worker.lost_job` | warning | A worker disconnected mid-job; that job is lost. |
-| `ddv.worker.send_failed` | warning | A job couldn't be sent to a worker, which has gone. |
+| `ddv.worker.send_failed` | warning | A job couldn't be sent to a worker, which has gone. The job goes back to the head of the queue. |
 | `ddv.client.connected` | info | A browser connected. |
 | `ddv.client.disconnected` | info | A browser disconnected; its queued jobs are dropped. |
 | `ddv.client.send_failed` | info | A result couldn't be sent because the browser had left. |
