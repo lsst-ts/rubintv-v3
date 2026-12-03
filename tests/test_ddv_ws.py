@@ -157,6 +157,67 @@ def test_client_gone_sentinel_is_not_relayed() -> None:
             assert worker.receive_text() == "job-2"
 
 
+@pytest.mark.parametrize(
+    "headers",
+    [
+        # What the ingress controller adds to everything it forwards.
+        {"x-forwarded-for": "198.51.100.7"},
+        {"x-real-ip": "198.51.100.7", "x-forwarded-host": "rubintv.example"},
+        {"forwarded": "for=198.51.100.7"},
+        # What Gafaelfawr adds for a logged-in user.
+        {"x-auth-request-user": "someone"},
+    ],
+)
+def test_worker_connection_through_a_proxy_is_refused(
+    headers: dict[str, str],
+) -> None:
+    # The worker path is under the prefix the public ingress routes, so a
+    # logged-in browser can ask for it. It must not become a worker: it
+    # would be handed other people's jobs and could answer them.
+    with run_app() as app:
+        with app.websocket_connect(CLIENT_WS) as client:
+            client.send_text("someone's job")
+            with pytest.raises(WebSocketDisconnect) as refused:
+                with app.websocket_connect(WORKER_WS, headers=headers):
+                    pass  # pragma: no cover - the handshake is refused
+            assert refused.value.code == 1008
+            bridge = app.app.state.ddv_bridge
+            assert bridge._workers == {}
+            # The job is still waiting, and a real worker gets it.
+            with app.websocket_connect(WORKER_WS) as worker:
+                assert worker.receive_text() == "someone's job"
+                worker.send_text("result")
+                assert client.receive_text() == "result"
+
+
+def test_refused_worker_is_logged_with_its_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = _Log()
+    monkeypatch.setattr(ddv_mod, "log", log)
+    with run_app() as app:
+        with pytest.raises(WebSocketDisconnect):
+            with app.websocket_connect(
+                WORKER_WS,
+                headers={
+                    "x-forwarded-for": "198.51.100.7",
+                    "x-auth-request-user": "someone",
+                },
+            ):
+                pass  # pragma: no cover - the handshake is refused
+    assert log.events == [
+        (
+            "warning",
+            "ddv.worker.refused",
+            {
+                "reason": "proxied",
+                "headers": ["x-forwarded-for", "x-auth-request-user"],
+                "user": "someone",
+            },
+        )
+    ]
+
+
 # --- Unit tests on DdvBridge internals (fake sockets) -----------------------
 
 
@@ -171,6 +232,7 @@ class _FakeSocket:
         self._inbound = list(inbound or [])
         self._error = error or WebSocketDisconnect()
         self.accepted = False
+        self.headers: dict[str, str] = {}
 
     async def accept(self) -> None:
         self.accepted = True
