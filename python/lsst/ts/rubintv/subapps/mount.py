@@ -33,13 +33,43 @@ always continues to serve.
 
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from lsst.ts.rubintv.config.settings import Settings
 from lsst.ts.rubintv.logging import get_logger
+from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
 
 log = get_logger(__name__)
+
+
+class _DdvFiles(StaticFiles):
+    """DDV's build, with its pages checked for a newer copy on every visit.
+
+    DDV is rebuilt whenever the pod starts, and each build names its
+    bundles afresh. ``StaticFiles`` sends no ``Cache-Control``, so a
+    browser may go on using the ``index.html`` it has, which asks for
+    bundles the new build no longer holds: a blank page until a hard
+    refresh. ``no-cache`` makes the browser ask first (a 304 when nothing
+    changed). The main app's index does the same (``spa.py``). The bundles
+    under ``assets/`` are named by their content and are left to the
+    browser's cache.
+    """
+
+    def file_response(
+        self,
+        full_path: str | os.PathLike[str],
+        stat_result: os.stat_result,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        if os.fspath(full_path).endswith(".html"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def mount_subapps(app: FastAPI, settings: Settings) -> list[str]:
@@ -99,7 +129,7 @@ def _mount_ddv(app: FastAPI, settings: Settings, prefix: str) -> str | None:
     path = f"{prefix}/ddv"
     app.mount(
         path,
-        StaticFiles(directory=ddv_dir, html=True),
+        _DdvFiles(directory=ddv_dir, html=True),
         name="ddv",
     )
     return path

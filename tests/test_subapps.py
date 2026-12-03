@@ -93,6 +93,26 @@ def test_ddv_mounted_when_assets_present(tmp_path: Path) -> None:
         assert "DDV" in resp.text
 
 
+def test_ddv_page_is_checked_for_a_newer_build_on_every_visit(
+    tmp_path: Path,
+) -> None:
+    # DDV is rebuilt at every pod start and each build renames its bundles,
+    # so a browser that reused the page it had would ask for bundles that
+    # are gone. The page must be revalidated; the bundles need not be.
+    write_ddv_build(tmp_path)
+    with run_app(make_settings(ddv_path=tmp_path)) as client:
+        for page in ("/ddv/", "/ddv/index.html"):
+            resp = client.get(page)
+            assert resp.headers["cache-control"] == "no-cache", page
+        # An unchanged page is a 304, which carries the header too.
+        again = client.get("/ddv/", headers={"If-None-Match": resp.headers["etag"]})
+        assert again.status_code == 304
+        assert again.headers["cache-control"] == "no-cache"
+        bundle = client.get("/ddv/assets/index-Ab12Cd34.js")
+        assert bundle.status_code == 200
+        assert "cache-control" not in bundle.headers
+
+
 def test_ddv_bare_path_redirects_with_spa_mounted(tmp_path: Path) -> None:
     # Production shape: DDV mounted AND the SPA catch-all installed. The
     # catch-all matches the slash-less /ddv (Starlette mounts only match
