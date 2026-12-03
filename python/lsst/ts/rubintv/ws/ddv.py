@@ -29,10 +29,10 @@ module is the switchboard between the two:
 - Browsers connect on the public client endpoint and send one message per
   job.
 - Worker pods connect on the internal worker endpoint and wait for work.
-- A job goes to any idle worker; if none is idle it queues. A worker's next
-  message is treated as the completion of its current job and is relayed
-  back to the originating client, after which the worker picks up queued
-  work.
+- Jobs go to idle workers in the order they arrived; with none idle they
+  wait in a queue. A worker's next message is treated as the completion of
+  its current job and is relayed back to the originating client, and the
+  worker takes the oldest queued job.
 
 The relay is deliberately protocol-agnostic: messages are opaque text
 frames, one request and one response per job (matching the v2 contract the
@@ -95,7 +95,10 @@ class DdvBridge:
     """Relay jobs from DDV clients to worker pods and results back.
 
     All mutation happens on the event loop between ``await`` points, so no
-    locking is needed; the queue and registries are plain containers.
+    locking is needed; the queue and registries are plain containers. What
+    keeps that safe is one rule: a worker is given a job only in
+    ``_assign``, which picks an idle worker and marks it busy in a single
+    step, with no ``await`` between the two.
     """
 
     def __init__(self) -> None:
@@ -129,10 +132,10 @@ class DdvBridge:
         worker = _Worker(str(uuid.uuid4()), socket)
         self._workers[worker.conn_id] = worker
         log.info("ddv.worker.connected", worker_id=worker.conn_id)
-        # A fresh worker can immediately take queued work (v2 left queued
-        # jobs waiting until some *other* job finished).
-        await self._assign_next(worker)
         try:
+            # A fresh worker can immediately take queued work (v2 left
+            # queued jobs waiting until some *other* job finished).
+            await self._assign()
             while True:
                 message = await socket.receive_text()
                 await self._finish(worker, message)
@@ -146,56 +149,78 @@ class DdvBridge:
             self._drop_worker(worker)
 
     async def _dispatch(self, message: str, client: _Client) -> None:
-        """Send a client's job to an idle worker, or queue it."""
-        idle = next((w for w in self._workers.values() if not w.busy), None)
-        if idle is None:
-            if len(self._queue) >= _MAX_QUEUE_DEPTH:
-                dropped = self._queue.popleft()
-                log.warning(
-                    "ddv.job.dropped",
-                    client_id=dropped.client.conn_id,
-                    depth=len(self._queue),
-                    reason="queue_full",
-                )
-            self._queue.append(_Job(message, client))
+        """Queue a client's job and start whatever work can start."""
+        if len(self._queue) >= _MAX_QUEUE_DEPTH:
+            dropped = self._queue.popleft()
+            log.warning(
+                "ddv.job.dropped",
+                client_id=dropped.client.conn_id,
+                depth=len(self._queue),
+                reason="queue_full",
+            )
+        # Every job joins the back of the queue, so one arriving just as a
+        # worker comes free doesn't overtake those already waiting.
+        self._queue.append(_Job(message, client))
+        if self._idle_worker() is None:
             log.info("ddv.job.queued", client_id=client.conn_id, depth=len(self._queue))
-            return
-        await self._start_job(idle, _Job(message, client))
+        await self._assign()
 
-    async def _start_job(self, worker: _Worker, job: _Job) -> None:
-        worker.busy = True
-        worker.client = job.client
-        log.info(
-            "ddv.job.started",
-            worker_id=worker.conn_id,
-            client_id=job.client.conn_id,
-        )
-        try:
-            await worker.socket.send_text(job.message)
-        except Exception:  # send failed: worker is gone; don't lose the job
-            log.warning("ddv.worker.send_failed", worker_id=worker.conn_id)
-            self._drop_worker(worker)
-            await self._dispatch(job.message, job.client)
+    def _idle_worker(self) -> _Worker | None:
+        return next((w for w in self._workers.values() if not w.busy), None)
+
+    async def _assign(self) -> None:
+        """Hand queued jobs, oldest first, to idle workers.
+
+        Picking a worker and marking it busy happen in one step, with no
+        ``await`` between them. Calls to this overlap (a job arrives while
+        another is being sent, or while a result is being relayed), and
+        that step is what stops two of them giving the same worker a job
+        each: the second job's reply would then go to the wrong client,
+        and so would every reply after it.
+        """
+        while self._queue:
+            worker = self._idle_worker()
+            if worker is None:
+                return
+            job = self._queue.popleft()
+            worker.busy = True
+            worker.client = job.client
+            log.info(
+                "ddv.job.started",
+                worker_id=worker.conn_id,
+                client_id=job.client.conn_id,
+            )
+            try:
+                await worker.socket.send_text(job.message)
+            except Exception:  # the worker has gone; don't lose the job
+                log.warning("ddv.worker.send_failed", worker_id=worker.conn_id)
+                # The job never reached it, so the worker holds nothing
+                # and the job goes back to the head of the queue, unless
+                # its client left while the send was being tried.
+                worker.busy = False
+                worker.client = None
+                self._drop_worker(worker)
+                if job.client.conn_id in self._clients:
+                    self._queue.appendleft(job)
 
     async def _finish(self, worker: _Worker, message: str) -> None:
-        """Relay a worker's result to its client and hand it queued work."""
+        """Free a worker that has replied, and relay its result."""
         client, worker.client, worker.busy = worker.client, None, False
+        # Queued work goes out before the result is relayed: results are
+        # large and browsers can be slow to take them, and the next job
+        # shouldn't wait on that.
+        await self._assign()
         if client is None or message == _CLIENT_GONE:
             # Either the client disconnected mid-job (see _drop_client) or
             # the worker reported it gone: the reply has no recipient.
             log.info(
                 "ddv.job.unclaimed", worker_id=worker.conn_id, has_client=bool(client)
             )
-        else:
-            try:
-                await client.socket.send_text(message)
-            except Exception:  # client left before the result arrived
-                log.info("ddv.client.send_failed", client_id=client.conn_id)
-        await self._assign_next(worker)
-
-    async def _assign_next(self, worker: _Worker) -> None:
-        if self._queue:
-            await self._start_job(worker, self._queue.popleft())
+            return
+        try:
+            await client.socket.send_text(message)
+        except Exception:  # client left before the result arrived
+            log.info("ddv.client.send_failed", client_id=client.conn_id)
 
     def _drop_client(self, client: _Client) -> None:
         self._clients.pop(client.conn_id, None)
@@ -212,7 +237,8 @@ class DdvBridge:
         log.info("ddv.client.disconnected", client_id=client.conn_id)
 
     def _drop_worker(self, worker: _Worker) -> None:
-        self._workers.pop(worker.conn_id, None)
+        if self._workers.pop(worker.conn_id, None) is None:
+            return  # already dropped (a failed send, then its handler's exit)
         if worker.busy:
             # The in-flight job is lost (its message isn't retained); the
             # client, if still connected, will retry at the protocol level.

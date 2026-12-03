@@ -23,8 +23,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
 import boto3
 import pytest
@@ -53,6 +55,19 @@ def run_app() -> Iterator[PrefixedTestClient]:
         boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=TEST_BUCKET)
         with PrefixedTestClient(create_app(settings)) as client:
             yield client
+
+
+class _Log:
+    """Stands in for the relay's logger: records (level, event, fields)."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str, dict[str, object]]] = []
+
+    def __getattr__(self, level: str) -> Any:
+        def record(event: str, **fields: object) -> None:
+            self.events.append((level, event, fields))
+
+        return record
 
 
 def test_job_relayed_to_worker_and_result_back() -> None:
@@ -216,10 +231,52 @@ async def test_job_sent_to_a_dead_worker_goes_to_the_next() -> None:
     live = ddv_mod._Worker("live", live_socket)  # type: ignore[arg-type]
     bridge._workers = {"dead": dead, "live": live}
     client = ddv_mod._Client("c", _FakeSocket())  # type: ignore[arg-type]
+    bridge._clients = {"c": client}
     await bridge._dispatch("job", client)
     assert list(bridge._workers) == ["live"]
     assert live_socket.sent == ["job"]
     assert live.client is client
+    assert not dead.busy
+
+
+async def test_job_a_dead_worker_never_got_keeps_its_place_in_the_queue() -> None:
+    # The send to the only idle worker fails while older and newer jobs
+    # wait: the job goes back to the head of the queue, not the tail.
+    bridge = ddv_mod.DdvBridge()
+    dead = ddv_mod._Worker("dead", _DeadSocket())  # type: ignore[arg-type]
+    bridge._workers = {"dead": dead}
+    client = ddv_mod._Client("c", _FakeSocket())  # type: ignore[arg-type]
+    bridge._clients = {"c": client}
+    bridge._queue.extend(ddv_mod._Job(m, client) for m in ("first", "second"))
+    await bridge._assign()
+    assert bridge._workers == {}
+    assert [job.message for job in bridge._queue] == ["first", "second"]
+
+
+async def test_job_for_a_client_that_left_during_a_failed_send_is_dropped() -> None:
+    bridge = ddv_mod.DdvBridge()
+    dead = ddv_mod._Worker("dead", _DeadSocket())  # type: ignore[arg-type]
+    bridge._workers = {"dead": dead}
+    # Not in the registry: the client went while its job was being sent.
+    gone = ddv_mod._Client("gone", _FakeSocket())  # type: ignore[arg-type]
+    bridge._queue.append(ddv_mod._Job("job", gone))
+    await bridge._assign()
+    assert not bridge._queue
+
+
+async def test_worker_dropped_twice_is_logged_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A failed send drops the worker, and then its own handler's exit
+    # drops it again.
+    log = _Log()
+    monkeypatch.setattr(ddv_mod, "log", log)
+    bridge = ddv_mod.DdvBridge()
+    worker = ddv_mod._Worker("w", _FakeSocket())  # type: ignore[arg-type]
+    bridge._workers = {"w": worker}
+    bridge._drop_worker(worker)
+    bridge._drop_worker(worker)
+    assert [event for _, event, _ in log.events] == ["ddv.worker.disconnected"]
 
 
 async def test_result_for_a_vanished_client_frees_the_worker() -> None:
@@ -236,3 +293,93 @@ async def test_result_for_a_vanished_client_frees_the_worker() -> None:
     await bridge._finish(worker, "result")
     assert worker_socket.sent == ["next-job"]
     assert worker.client is waiting
+
+
+class _GatedSocket(_FakeSocket):
+    """A socket whose sends wait for a gate: a peer slow to read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = asyncio.Event()
+
+    async def send_text(self, text: str) -> None:
+        await self.gate.wait()
+        await super().send_text(text)
+
+
+async def test_job_arriving_during_a_relay_does_not_double_book_the_worker() -> None:
+    # While one result is on its way to a slow browser, another browser
+    # sends a job. The worker, free by then, must get one job, not two:
+    # with two, the second's reply is taken for the first's and every
+    # later reply goes to the wrong browser.
+    bridge = ddv_mod.DdvBridge()
+    worker_socket = _FakeSocket()
+    worker = ddv_mod._Worker("w", worker_socket)  # type: ignore[arg-type]
+    bridge._workers = {"w": worker}
+    slow_socket = _GatedSocket()
+    sockets = {"c1": slow_socket, "c2": _FakeSocket(), "c3": _FakeSocket()}
+    clients = {
+        name: ddv_mod._Client(name, sock)  # type: ignore[arg-type]
+        for name, sock in sockets.items()
+    }
+    bridge._clients = dict(clients)
+
+    await bridge._dispatch("job-1", clients["c1"])
+    await bridge._dispatch("job-3", clients["c3"])  # waits: the worker is busy
+    relay = asyncio.create_task(bridge._finish(worker, "result-1"))
+    await asyncio.sleep(0)  # the relay to c1 is now held at the gate
+    await bridge._dispatch("job-2", clients["c2"])
+    slow_socket.gate.set()
+    await relay
+
+    # One job at a time, and the one that had waited longest went first.
+    assert worker_socket.sent == ["job-1", "job-3"]
+    assert worker.client is clients["c3"]
+    await bridge._finish(worker, "result-3")
+    assert worker_socket.sent == ["job-1", "job-3", "job-2"]
+    await bridge._finish(worker, "result-2")
+    assert {name: sock.sent for name, sock in sockets.items()} == {
+        "c1": ["result-1"],
+        "c2": ["result-2"],
+        "c3": ["result-3"],
+    }
+    assert not worker.busy
+
+
+async def test_queued_work_does_not_wait_on_a_slow_relay() -> None:
+    # A browser slow to take its result must not keep the next job from
+    # the worker that has just come free.
+    bridge = ddv_mod.DdvBridge()
+    worker_socket = _FakeSocket()
+    worker = ddv_mod._Worker("w", worker_socket)  # type: ignore[arg-type]
+    bridge._workers = {"w": worker}
+    slow_socket = _GatedSocket()
+    slow = ddv_mod._Client("slow", slow_socket)  # type: ignore[arg-type]
+    waiting = ddv_mod._Client("waiting", _FakeSocket())  # type: ignore[arg-type]
+    bridge._clients = {"slow": slow, "waiting": waiting}
+
+    await bridge._dispatch("job-1", slow)
+    await bridge._dispatch("job-2", waiting)
+    relay = asyncio.create_task(bridge._finish(worker, "result-1"))
+    await asyncio.sleep(0)
+    assert worker_socket.sent == ["job-1", "job-2"]
+    assert slow_socket.sent == []
+    slow_socket.gate.set()
+    await relay
+    assert slow_socket.sent == ["result-1"]
+
+
+async def test_new_job_does_not_overtake_queued_ones() -> None:
+    # A job that arrives while a worker is idle but older jobs are still
+    # queued (the worker has only just connected) goes behind them.
+    bridge = ddv_mod.DdvBridge()
+    client = ddv_mod._Client("c", _FakeSocket())  # type: ignore[arg-type]
+    bridge._clients = {"c": client}
+    await bridge._dispatch("old-1", client)
+    await bridge._dispatch("old-2", client)
+    worker_socket = _FakeSocket()
+    worker = ddv_mod._Worker("w", worker_socket)  # type: ignore[arg-type]
+    bridge._workers = {"w": worker}
+    await bridge._dispatch("new", client)
+    assert worker_socket.sent == ["old-1"]
+    assert [job.message for job in bridge._queue] == ["old-2", "new"]
