@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 465 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 472 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -412,8 +412,8 @@ Safe to skim.
   `121fbdd`, `5adc9cf`, `f75546a`, `ba7d6a6`, `88abcfc`, `22596bc`,
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
-  `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, and the commit
-  that noted the check on DDV's page.
+  `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`, and
+  the commit that noted the media types the proxy serves.
 
 ---
 
@@ -1651,6 +1651,17 @@ The tests are the last three in `tests/test_ddv_ws.py`, the three from
   under `assets/` are left to the browser's cache. The test is
   `test_ddv_page_is_checked_for_a_newer_build_on_every_visit` in
   `tests/test_subapps.py`
+- `527deba` (later) Cap the DDV job queue in bytes, and drop from
+  whoever holds the most. The queue was capped at 512 jobs, but a
+  frame can be as large as the server accepts (16 MiB by default), so
+  the count didn't bound the memory it guarded; and at the cap the
+  oldest job went, whoever's it was. `_MAX_QUEUE_BYTES` (32 MiB, in
+  UTF-8 bytes) now applies as well, and `_trim` drops the oldest job
+  of the browser with the most bytes waiting, so a browser that
+  floods the queue loses its own jobs. The tests are
+  `test_dispatch_bounds_the_queue_in_bytes` and
+  `test_a_flooding_client_loses_its_own_jobs_not_other_peoples` in
+  `tests/test_ddv_ws.py`
 
 ### 68. Requests a browser sends for another site's page
 The same review posted an admin action as a form from another host
@@ -1679,6 +1690,55 @@ of group 52). The tests are `tests/test_cross_site.py`.
   WebSocket from another origin got the 403, and the same from the
   app's own origin a 200 and a 101. The operator guide has a "Requests
   from other sites" section
+- `d6bcb9c` (later) Let only the app's own hostname show its pages in
+  a frame. The same finding noted that any site could frame the app,
+  and so lay the Admin page under content of its own. `mount_spa` in
+  `spa.py` now sends the page with `Content-Security-Policy:
+  frame-ancestors 'self'`. LOVE frames `?headerless` views and is
+  served from RubinTV's own hostname at the summit, so it is let
+  through; `RUBINTV_FRAME_ANCESTORS` (`frame_ancestor_list` in
+  `config/settings.py`) lists other origins and drops an entry that
+  isn't a bare origin. The tests are the two
+  `test_spa_page_..._frame...` tests in `tests/test_ops.py`
+
+### 69. Bucket objects served as media only, and three smaller points
+The same review asked the media proxy for a PNG as `x.html` and got
+it back as `text/html`: the proxy (groups 48 and 66) took the type
+from the URL when the object had none stored, and passed a stored
+type on unchecked, all from the app's own origin. Review
+`_media_type_for` and the headers in `_stream_object` in
+`api/proxy.py`; the tests are the four from
+`test_proxy_takes_the_type_from_the_object_not_the_url` to
+`test_proxy_serves_an_svg_with_its_scripts_switched_off` in
+`tests/test_api.py`. The other three commits are small and
+independent of it.
+- `6c642d3` Serve a bucket object only as a media type, taken from the
+  object. The type is the stored `ContentType` when that is on a fixed
+  list (`_MEDIA_TYPES`: images, video, PDF, JSON, plain text, SVG),
+  otherwise what the stored key's extension implies; never the URL's.
+  Anything else goes out as `application/octet-stream` and as an
+  attachment. Every proxied object carries `X-Content-Type-Options:
+  nosniff`. An SVG still shows but carries a policy that stops its
+  scripts; other media don't, as that policy breaks browsers' own
+  video and PDF viewers. The saved-file name takes the key's
+  extension too
+- `058abe3` Refuse an admin write to a readback key, and log what
+  each write set. A control's `K_READBACK` is the analysis side's
+  acknowledgement, shown on the Admin page as "Current", and it sits
+  in the namespace the free-form box (group 38) may write.
+  `control_key_allowed` in `api/admin.py` refuses any key ending
+  `_READBACK`. `admin.control.set` now carries the `value`, and the
+  witness-detector write logs it too. The test is
+  `test_admin_control_set_rejects_a_readback_key`
+- `7a54bca` Bundle the fonts with the app. The stylesheet's `@import`
+  from Google Fonts held up the first draw until it loaded or failed,
+  which on a network with its outside link down is a long time. The
+  three families come from the `@fontsource` packages instead
+  (`web/src/index.css`), in the same weights, and are built into the
+  bundle; their licence ships as `web/public/licenses/fonts-OFL.txt`
+- `9f7d79d` Take react-router-dom 6.30.6, the last release of the 6
+  line, for the open-redirect fix in it. `web/package.json` and the
+  lockfile only
 
 ---
 
