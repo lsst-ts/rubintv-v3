@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import uuid
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import WebSocket, WebSocketDisconnect
 from lsst.ts.rubintv.logging import get_logger
@@ -58,11 +58,15 @@ log = get_logger(__name__)
 # relayed.
 _CLIENT_GONE = "Client disconnected"
 
-# Cap the pending-job backlog. The client endpoint is public; without a bound a
-# client flooding jobs while no worker is idle would grow the deque until the
-# process runs out of memory. At the cap, the oldest queued job is dropped (its
-# client can retry) so newer work still gets through.
+# Cap the pending-job backlog, in jobs and in bytes. The client endpoint is
+# public; without a bound a client flooding jobs while no worker is idle
+# would grow the deque until the process runs out of memory. The count
+# alone doesn't bound that: a frame may be as large as the server accepts
+# (16 MiB by uvicorn's default), so 512 jobs could hold 8 GiB. Past either
+# cap, jobs are dropped (their client can retry) so newer work still gets
+# through: see ``DdvBridge._trim`` for whose.
 _MAX_QUEUE_DEPTH = 512
+_MAX_QUEUE_BYTES = 32 * 1024 * 1024
 
 # Headers a reverse proxy adds to the requests it forwards, and a caller
 # beyond it can't take off again: the ingress controller's forwarding
@@ -124,6 +128,12 @@ class _Worker:
 class _Job:
     message: str
     client: _Client
+    size: int = field(init=False)
+    """The message's length in UTF-8 bytes: what it counts for against
+    ``_MAX_QUEUE_BYTES`` while it waits."""
+
+    def __post_init__(self) -> None:
+        self.size = len(self.message.encode("utf-8"))
 
 
 class DdvBridge:
@@ -195,20 +205,38 @@ class DdvBridge:
 
     async def _dispatch(self, message: str, client: _Client) -> None:
         """Queue a client's job and start whatever work can start."""
-        if len(self._queue) >= _MAX_QUEUE_DEPTH:
-            dropped = self._queue.popleft()
-            log.warning(
-                "ddv.job.dropped",
-                client_id=dropped.client.conn_id,
-                depth=len(self._queue),
-                reason="queue_full",
-            )
         # Every job joins the back of the queue, so one arriving just as a
         # worker comes free doesn't overtake those already waiting.
         self._queue.append(_Job(message, client))
+        self._trim()
         if self._idle_worker() is None:
             log.info("ddv.job.queued", client_id=client.conn_id, depth=len(self._queue))
         await self._assign()
+
+    def _trim(self) -> None:
+        """Drop queued jobs until the backlog is within both caps.
+
+        Each job dropped is the oldest one of whichever client has the
+        most bytes waiting. A client that floods the queue so loses its
+        own jobs, and can't push out the few that others have waiting.
+        """
+        while self._queue:
+            held: dict[str, int] = {}
+            for job in self._queue:
+                held[job.client.conn_id] = held.get(job.client.conn_id, 0) + job.size
+            total = sum(held.values())
+            if len(self._queue) <= _MAX_QUEUE_DEPTH and total <= _MAX_QUEUE_BYTES:
+                return
+            heaviest = max(held, key=held.__getitem__)
+            dropped = next(j for j in self._queue if j.client.conn_id == heaviest)
+            self._queue.remove(dropped)
+            log.warning(
+                "ddv.job.dropped",
+                client_id=heaviest,
+                depth=len(self._queue),
+                bytes=total - dropped.size,
+                reason="queue_full",
+            )
 
     def _idle_worker(self) -> _Worker | None:
         return next((w for w in self._workers.values() if not w.busy), None)

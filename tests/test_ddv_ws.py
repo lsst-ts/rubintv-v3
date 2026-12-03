@@ -258,6 +258,40 @@ async def test_dispatch_bounds_the_queue() -> None:
     assert bridge._queue[-1].message == f"job-{ddv_mod._MAX_QUEUE_DEPTH + 4}"
 
 
+async def test_dispatch_bounds_the_queue_in_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A few very large frames hold more memory than hundreds of small ones,
+    # so the queue is capped in bytes too. Sizes are UTF-8 bytes, not
+    # characters: "é" counts two.
+    monkeypatch.setattr(ddv_mod, "_MAX_QUEUE_BYTES", 10)
+    bridge = ddv_mod.DdvBridge()
+    client = ddv_mod._Client("c", _FakeSocket())
+    for message in ("aaaa", "éé", "cccc"):
+        await bridge._dispatch(message, client)
+    # 4 + 4 + 4 bytes is over the cap of 10: the oldest goes.
+    assert [job.message for job in bridge._queue] == ["éé", "cccc"]
+    # A job larger than the whole cap can't be kept at all.
+    await bridge._dispatch("x" * 11, client)
+    assert sum(job.size for job in bridge._queue) <= 10
+
+
+async def test_a_flooding_client_loses_its_own_jobs_not_other_peoples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Past the cap, the job dropped is the oldest of the client with the most
+    # waiting, so one browser can't push another's queued work out.
+    monkeypatch.setattr(ddv_mod, "_MAX_QUEUE_BYTES", 10)
+    bridge = ddv_mod.DdvBridge()
+    modest = ddv_mod._Client("modest", _FakeSocket())
+    flooder = ddv_mod._Client("flooder", _FakeSocket())
+    await bridge._dispatch("mm", modest)
+    for i in range(6):
+        await bridge._dispatch(f"f{i}--", flooder)
+    kept = [(job.client.conn_id, job.message) for job in bridge._queue]
+    assert kept == [("modest", "mm"), ("flooder", "f4--"), ("flooder", "f5--")]
+
+
 async def test_handle_client_cleans_up_on_non_disconnect_error() -> None:
     # A binary frame makes Starlette's receive_text raise KeyError (not
     # WebSocketDisconnect). Cleanup must still run (finally) even though the
