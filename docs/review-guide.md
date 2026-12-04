@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 474 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 476 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -413,7 +413,7 @@ Safe to skim.
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
-  `84f9162`, and the commit that noted the move to react-router 7.
+  `84f9162`, `7d2da8a`, and the commit that noted the tab back in view.
 
 ---
 
@@ -1267,6 +1267,18 @@ commit, not the second; hanging the volume takes a stub (see
   `/api/health/cache` gains `entries_age_seconds`; the page reads
   "being measured" before the first sizing, and gives a size a minute
   old or more its age (`cacheSize` in `Status.tsx`)
+- `0eac751` (later) Don't call a tab late for the time it was out of
+  view. A tab out of view stops asking for the status, so the time of
+  the last poll it holds grows as old as its absence, and on return
+  was shown in amber as late until the next 5-second poll. The status
+  query now refetches when the tab comes back, and `isStale` in
+  `lib/lastPoll.ts` doesn't judge an old time until that answer is
+  heard, or 10 s pass without one (`RETURN_GRACE_MS`). "Last poll"
+  and "Redis last read" on the Scan status page follow it. On camera
+  pages `DataAsOf` now shows only once stale: a time in view all the
+  while, moving in 5-second steps, read as the page's refresh rate.
+  The tests are the last two in `DataAsOf.test.tsx` and the `isStale`
+  test in `lib/lastPoll.test.ts`
 
 ### 59. A night report that follows the night
 The same review found that the store noticed a rewrite of an object
