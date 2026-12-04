@@ -788,7 +788,7 @@ def test_night_report_backfills_unindexed_date(seeded_client: TestClient) -> Non
     assert body["exists"] is True
     # Old object format converted to a multiline item keyed by the map key.
     assert body["text"][0]["type"] == "multiline"
-    assert body["text"][0]["title"] == "text_010"
+    assert body["text"][0]["title"] == "Efficiency"
     assert body["text"][0]["content"] == "started at seqNum 94"
 
 

@@ -66,6 +66,13 @@ NEW_FORMAT_CUTOFF = "2026-01-08"
 # the invalid item is dropped rather than rendered.
 _SAFE_URL_SCHEMES = ("http://", "https://", "/")
 
+# The old object format numbers its printed text ``text_010``, ``text_020``
+# and so on: slots that give an order, not names. They are shown together,
+# in that order, under the one title the original app gave them.
+_OLD_TEXT_PREFIX = "text_"
+_OLD_TEXT_KEY = "efficiency"
+_OLD_TEXT_TITLE = "Efficiency"
+
 
 class LinkItem(BaseModel):
     text: str
@@ -173,10 +180,31 @@ def _convert_old(raw: dict[str, object], *, source: str) -> list[dict[str, objec
     Item type is inferred from each value's shape; the map key becomes both
     ``key`` and ``title``. Link items rename ``label`` -> ``text`` to match
     the new links shape. Unrecognised values are skipped with a warning.
+
+    The numbered ``text_NNN`` strings are the exception: their keys are not
+    titles, so they become one multiline item, joined in key order, where
+    the first of them stood.
     """
+    numbered = {
+        key: value.strip("\n")
+        for key, value in raw.items()
+        if key.startswith(_OLD_TEXT_PREFIX) and isinstance(value, str)
+    }
+    joined = "\n\n".join(text for _, text in sorted(numbered.items()) if text)
     converted: list[dict[str, object]] = []
     for key, value in raw.items():
-        if isinstance(value, str):
+        if key in numbered:
+            if joined:
+                converted.append(
+                    {
+                        "type": "multiline",
+                        "key": _OLD_TEXT_KEY,
+                        "title": _OLD_TEXT_TITLE,
+                        "content": joined,
+                    }
+                )
+                joined = ""
+        elif isinstance(value, str):
             converted.append(
                 {"type": "multiline", "key": key, "title": key, "content": value}
             )

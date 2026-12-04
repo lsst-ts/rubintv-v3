@@ -80,6 +80,43 @@ def test_old_format_infers_types_by_value_shape() -> None:
     assert refs.key == "Refs"
 
 
+def test_old_format_numbered_text_becomes_one_efficiency_item() -> None:
+    # text_NNN keys are slots, not titles: the strings are joined in key
+    # order (not file order) under one title, where the first one stood.
+    raw = {
+        "Notes": "before",
+        "text_020": "gaps\n",
+        "Conditions": {"seeing": "0.8"},
+        "text_010": "shutter times\n",
+    }
+    items = parse_text_items(raw, day_obs=OLD, source=_src(OLD))
+    assert [i.title for i in items] == ["Notes", "Efficiency", "Conditions"]
+    efficiency = items[1]
+    assert efficiency.type == "multiline"
+    assert efficiency.key == "efficiency"
+    assert efficiency.content == "shutter times\n\ngaps"
+
+
+def test_old_format_empty_numbered_text_makes_no_item() -> None:
+    raw = {"text_010": "", "text_020": "\n"}
+    assert parse_text_items(raw, day_obs=OLD, source=_src(OLD)) == []
+    # One empty slot doesn't leave a gap in the others.
+    raw = {"text_010": "", "text_020": "gaps"}
+    (item,) = parse_text_items(raw, day_obs=OLD, source=_src(OLD))
+    assert (item.title, item.content) == ("Efficiency", "gaps")
+
+
+def test_old_format_numbered_key_that_is_not_text_keeps_its_key() -> None:
+    # Only strings are joined; another shape under a text_ key is converted
+    # by its shape, as any other key is.
+    raw = {"text_010": "shutter times", "text_020": {"open": "80%"}}
+    items = parse_text_items(raw, day_obs=OLD, source=_src(OLD))
+    assert [(i.title, i.type) for i in items] == [
+        ("Efficiency", "multiline"),
+        ("text_020", "keyvalues"),
+    ]
+
+
 def test_old_format_skips_unrecognised_value() -> None:
     raw = {"weird": 42, "ok": "text"}
     items = parse_text_items(raw, day_obs=OLD, source=_src(OLD))
