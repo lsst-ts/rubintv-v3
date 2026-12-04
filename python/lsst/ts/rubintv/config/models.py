@@ -216,8 +216,10 @@ class Camera(_Strict):
     night_report_label: str | None = None
     night_report_prefix: Segment | None = None
     copy_row_template: str | None = None
-    """A printf-style template for a 'copy row' admin action — interpolates
-    ``{dayObs}`` and ``{seqNum}``."""
+    """A template for the table's 'copy row' button — interpolates
+    ``{dayObs}`` and ``{seqNum}``. It is pasted as Python, so take the plain
+    ``{seqNum}``: a zero-padded ``{seqNum:06}`` is not a valid integer
+    there."""
     live_view: bool = False
     """True if this camera shows a single 'latest image + latest movie' panel
     rather than a per-seq-num table. Replaces the old ``has_allsky`` flag —

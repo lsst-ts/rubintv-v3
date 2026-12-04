@@ -254,7 +254,7 @@ cameras:
     online: true
     text_colour: "rgba(0,0,0,0)"
     logo: RA_Performance.jpg
-    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum:06}}, \"detector\": 0}"
+    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}, \"detector\": 0}"
     channels:
       - name: timing_diagram
         title: Timing Diagram
@@ -279,7 +279,7 @@ cameras:
     title: TMA
     online: true
     logo: TMA.jpg
-    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum:06}}"
+    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}}"
     channels:
       - name: mount
         title: Mount motion profile
@@ -293,7 +293,7 @@ cameras:
     online: true
     logo: AuxTel.jpg
     night_report_prefix: auxtel_night_reports
-    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum:06}, \"detector\": 0}"
+    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}, \"detector\": 0}"
     image_viewer_link: "http://ccs.lsst.org/FITSInfo/view.html?image=AT_O_{dayObs}_{seqNum:06}&raft=R00&color=grey&bias=Simple+Overscan+Correction&scale=Per-Segment&source=RubinTV"
     time_since_clock:
       label: Time since last image
@@ -394,7 +394,7 @@ cameras:
     title: ComCam
     online: true
     logo: ComCam.jpg
-    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum:06}}"
+    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}}"
     image_viewer_link: "http://ccs.lsst.org/FITSInfo/view.html?image=CC_O_{dayObs}_{seqNum:06}"
     time_since_clock:
       label: Time since last image
@@ -445,7 +445,7 @@ cameras:
     title: ComCamSim
     online: true
     logo: ComCamSim.jpg
-    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum:06}}"
+    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}}"
     channels:
       - name: focal_plane_mosaic
         title: Post-ISR mosaic
@@ -505,7 +505,7 @@ cameras:
   - name: fake_auxtel
     title: Fake Auxtel
     online: true
-    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum:06}}"
+    copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}}"
     image_viewer_link: "http://ccs.lsst.org/FITSInfo/view.html?image=AT_O_{dayObs}_{seqNum:06}&raft=R00&color=grey&bias=Simple+Overscan+Correction&scale=Per-Segment&source=RubinTV"
     channels:
       - name: monitor
