@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 476 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 478 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -413,7 +413,8 @@ Safe to skim.
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
-  `84f9162`, `7d2da8a`, and the commit that noted the tab back in view.
+  `84f9162`, `7d2da8a`, `7a67f53`, and the commit that noted the config
+  file's checks.
 
 ---
 
@@ -1763,6 +1764,35 @@ independent of it.
   `?headerless` behaved alike on all three. Worth a look on a real
   night all the same: the live channel view (group 64) is where a late
   render would show
+
+### 70. A config file that is checked whole
+The same review loaded mutated copies of the models YAML (group 2) and
+found most mistakes passed in silence: a misspelt key dropped for its
+default, a misspelt site list leaving a pod with no locations or with
+all of them, duplicates where the first won, references to things not
+defined. Review `_Strict` and the name, colour and segment checks at
+the top of `config/models.py`, then `load_models`,
+`_UniqueKeyLoader`, `_check_location_names` and the `metadata_from`
+resolver in `config/loader.py`. The tests are the section "What the
+loader refuses" at the end of `tests/test_config.py`.
+- `c8df313` Refuse a config file with misspelt keys, duplicates or
+  dangling names. Every config model forbids a key it doesn't define;
+  the loader refuses an unknown top-level key, a key written twice in
+  one YAML mapping, two locations, channels of a camera,
+  cluster-status sets or admin menus of one name, a site that lists
+  an undefined location or none, and an `admin_for` entry that isn't
+  a list. Names must be lower-case letters, digits, `_` or `-` and
+  not a word the app's URLs use (`RESERVED_*_NAMES`, which
+  `test_the_reserved_names_cover_the_apps_own_paths` holds to
+  `routes.tsx`, `spa.py` and `legacy_redirects.py`); colours are hex
+  or `rgb()`/`rgba()`; a mosaic tile's channel must be the camera's
+  own. `metadata_from` follows a chain in any file order and refuses
+  a circle. Each failure is a `ConfigError` naming the item, pydantic's
+  included. The file is checked for every site, not only the pod's
+  own; the shipped YAML passes for all seven. Left as it was: a
+  camera name in the top-level `metadata_columns` or `locked_columns`
+  that no camera has is skipped. The operator guide has "The cameras
+  and locations file"
 
 ---
 
