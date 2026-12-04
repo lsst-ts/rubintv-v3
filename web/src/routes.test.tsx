@@ -564,7 +564,7 @@ function mockPerRowLinkCamera() {
         quicklook_viewer_link:
           "https://usdf-rsp.slac.stanford.edu/q/{dayObs}{seqNum:05}",
         copy_row_template:
-          'dataId = {"day_obs": {dayObs}, "seq_num": {seqNum:06}}',
+          'dataId = {"day_obs": {dayObs}, "seq_num": {seqNum}}',
       };
     } else if (/\/metadata\//.test(url)) {
       body = wholeMetadata({ "252": { controller: "C" } });
@@ -614,7 +614,7 @@ test("camera table shows per-row viewer, quicklook, and copy-row controls", asyn
   // Copy-row button is present (its filled text rides on the title attribute).
   const copy = screen.getByRole("button", { name: "Copy row" });
   expect(copy.getAttribute("title")).toBe(
-    'dataId = {"day_obs": 20260410, "seq_num": 000252}',
+    'dataId = {"day_obs": 20260410, "seq_num": 252}',
   );
 
   // Download-metadata button is enabled once metadata has loaded; clicking it

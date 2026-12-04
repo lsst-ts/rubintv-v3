@@ -24,6 +24,7 @@ filtering."""
 
 from __future__ import annotations
 
+import ast
 from importlib.resources import files
 from pathlib import Path
 
@@ -185,6 +186,29 @@ def test_redis_detectors_and_admin_menus_parsed() -> None:
     assert any(d.name == "sfmSet0" for d in models.redis_detectors)
     menus = {m.title for m in models.admin_redis_menus}
     assert "AOS Pipeline" in menus
+
+
+def test_every_copy_row_template_fills_to_valid_python() -> None:
+    # The button's text is pasted into a notebook. A zero-padded seq
+    # (``{seqNum:06}`` -> 000123) is a syntax error in Python 3, and so is
+    # a brace too many, so fill each shipped template and parse it.
+    models = load_models(CONFIG_PATH)
+    templates = {
+        cam.name: cam.copy_row_template
+        for loc in models.locations
+        for cam in loc.cameras
+        if cam.copy_row_template
+    }
+    assert templates
+    for name, template in templates.items():
+        filled = template.replace("{dayObs}", "20260410").replace("{seqNum}", "123")
+        try:
+            tree = ast.parse(filled)
+        except SyntaxError as exc:
+            pytest.fail(f"{name}: {filled!r} is not valid Python: {exc}")
+        data_id = ast.literal_eval(tree.body[0].value)  # type: ignore[attr-defined]
+        assert data_id["day_obs"] == 20260410, name
+        assert data_id["seq_num"] == 123, name
 
 
 def test_missing_file_raises(tmp_path: Path) -> None:

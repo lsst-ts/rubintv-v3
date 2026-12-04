@@ -58,14 +58,21 @@ describe("fillTemplate", () => {
     );
   });
 
-  test("fills a copy_row_template dataId string", () => {
+  test("fills a copy_row_template dataId string with a plain seq", () => {
+    // Pasted as Python, where a zero-padded 000252 is a syntax error.
     const out = fillTemplate(
-      'dataId = {"day_obs": {dayObs}, "seq_num": {seqNum:06}, "detector": 0}',
+      'dataId = {"day_obs": {dayObs}, "seq_num": {seqNum}, "detector": 0}',
       "2026-04-10",
       252,
     );
     expect(out).toBe(
-      'dataId = {"day_obs": 20260410, "seq_num": 000252, "detector": 0}',
+      'dataId = {"day_obs": 20260410, "seq_num": 252, "detector": 0}',
+    );
+  });
+
+  test("fills the padded and the plain seq in one template", () => {
+    expect(fillTemplate("{seqNum:06} is {seqNum}", "2026-04-10", "7")).toBe(
+      "000007 is 7",
     );
   });
 });

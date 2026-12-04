@@ -3,7 +3,9 @@
 //
 // Templates carry placeholders the old app resolved client-side:
 //   {dayObs}                  the date as an 8-digit YYYYMMDD integer
-//   {seqNum:0N}               the seq, zero-padded to N digits
+//   {seqNum:0N}               the seq, zero-padded to N digits (file names)
+//   {seqNum}                  the seq as a plain integer (code: a padded
+//                             000123 is a syntax error in Python 3)
 //   {controller[:default=X]}  the row's "controller" metadata value, else X
 //   {siteLoc}                 the deployment site's domain (summit→cp, base→ls)
 //   {dev}                     "-dev" on a dev/local instance, else ""
@@ -36,13 +38,6 @@ export function hasImageViewer(siteLocation: string): boolean {
   return siteLocation in SITE_LOC_TO_DOMAIN;
 }
 
-function padSeq(spec: string, seqNum: string): string {
-  // spec is "{seqNum:0N}"; pull N and left-pad with zeros.
-  const m = spec.match(/:0?(\d+)/);
-  const width = m ? Number(m[1]) : 0;
-  return seqNum.padStart(width, "0");
-}
-
 export function fillTemplate(
   template: string,
   date: string,
@@ -59,7 +54,9 @@ export function fillTemplate(
       (_m, def) => controller || def || "",
     )
     .replace(/\{dayObs\}/g, dayObs)
-    .replace(/\{seqNum:0?\d+\}/g, (m) => padSeq(m, seq));
+    .replace(/\{seqNum(?::0?(\d+))?\}/g, (_m, width) =>
+      seq.padStart(Number(width ?? 0), "0"),
+    );
 }
 
 // A dev instance is any non-production one: a deployment declared dev
