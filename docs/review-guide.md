@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 478 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 482 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -413,8 +413,8 @@ Safe to skim.
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
-  `84f9162`, `7d2da8a`, `7a67f53`, and the commit that noted the config
-  file's checks.
+  `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, and the commit that noted
+  the producer's side.
 
 ---
 
@@ -1793,6 +1793,37 @@ loader refuses" at the end of `tests/test_config.py`.
   camera name in the top-level `metadata_columns` or `locked_columns`
   that no camera has is skipped. The operator guide has "The cameras
   and locations file"
+
+### 71. What the producer writes, read as it is written
+The same review set the app beside `rubintv_production` and listed
+where the two disagree. Three of those were the app's to fix, each
+carried over from the old app or dropped in the rebuild. Review
+`TAI_MINUS_UTC_MS` in `web/src/components/LiveClocks.tsx`; `fillTemplate`
+in `web/src/lib/links.ts` with the `copy_row_template` lines of
+`models_data.yaml`; and `_convert_old` in `data/nrtext.py`.
+- `4bee37c` Take TAI's 37 s off the time since the last image. The
+  clock (groups 15 and 36) counts from the newest row's `Date begin`,
+  which the producer writes from the Butler timespan: TAI, with no
+  zone. Its digits were read as UTC, so the clock ran 37 s slow and sat
+  at 00:00:00 for the first 37 s of an exposure. The old app added the
+  37 s. It is a constant: 37 s since 2017, no leap second scheduled
+- `0398bda` Copy a row's seq number as a plain integer. The copy button
+  (group 7) gives a dataId to paste into a notebook, and every template
+  padded the seq as file names do: `"seq_num": 000252`, which Python 3
+  refuses. RA Performance's also had a brace too many. A template can
+  now say `{seqNum}` beside the padded `{seqNum:0N}` that the viewer
+  links keep. `test_every_copy_row_template_fills_to_valid_python`
+  parses each shipped one
+- `3eb367c` Show a night report's numbered text as one Efficiency tab.
+  The old object format (group 8), which the producer still writes for
+  AuxTel, keys its printed text `text_010`, `text_020`, and each key
+  was a tab's title. The strings are now joined in key order into one
+  multiline item titled "Efficiency", where the first stood: the tab
+  the old app had for them. Empty strings are left out; a `text_` key
+  that isn't a string keeps its key and is converted by its shape
+
+Not changed here, because the app is right to ask for it: a night
+report's plot must be uploaded with its file extension to be listed.
 
 ---
 
