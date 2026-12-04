@@ -255,8 +255,11 @@ chmod 600 ~/.lsst/jira_credential
   `s3_last_cycle_seconds` describe the last cycle to finish, `poll_stalled`
   is true when the cycle now running has gone over a minute without
   finishing, and `last_poll_age_seconds` is how long ago a cycle last
-  succeeded. Pages show the last as "as of HH:MM:SS UTC" beside the current
-  day's date, amber once it is over 30 s old. Each location is polled by
+  succeeded. Once that is over 30 s old a page says so, in amber beside
+  the current day's date ("as of HH:MM:SS UTC · 40 s ago"); while it is
+  recent the page shows no time. A tab that was out of view stops asking
+  for the status, so on coming back it asks at once and is not called
+  late for the time it was away. Each location is polled by
   loops of its own, so `locations` gives these, and `historical_loading`,
   for each one, and that is what a page on a location shows: a bucket the
   server can't reach, or that is slow to answer, is that location's

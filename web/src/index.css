@@ -1236,8 +1236,8 @@ h1, h2 {
   font-weight: 600; line-height: 1.1; letter-spacing: 0.1px;
 }
 
-/* "as of HH:MM:SS UTC" after the current day's date (see DataAsOf): quiet
-   while the server's last poll is recent, amber once it isn't. */
+/* "as of HH:MM:SS UTC · N s ago" after the current day's date (see
+   DataAsOf): shown, in amber, only once the server's last poll is old. */
 .data-as-of {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;

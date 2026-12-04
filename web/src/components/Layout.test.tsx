@@ -178,9 +178,9 @@ test("a tab whose connection is down says so, and stops calling the day live", a
   }
 });
 
-test("the current day says what time its data is as of; a past day doesn't", async () => {
+test("the current day says when its data has stopped being current; a past day doesn't", async () => {
   // Only today's prefixes are polled every second, so only today's data has
-  // a moment it is current to.
+  // a moment it is current to, and only that can fall behind.
   const today = currentDayObs();
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
@@ -188,7 +188,7 @@ test("the current day says what time its data is as of; a past day doesn't", asy
     if (url.endsWith("/api/locations")) {
       body = [{ name: "local", title: "Local" }];
     } else if (url.endsWith("/api/health/status")) {
-      body = { last_poll_age_seconds: 2, cameras: [] };
+      body = { last_poll_age_seconds: 300, cameras: [] };
     } else if (/\/cameras\/auxtel\/calendar$/.test(url)) {
       body = { dates: [today, "2026-01-05"] };
     } else if (/\/cameras\/auxtel$/.test(url)) {
@@ -200,7 +200,7 @@ test("the current day says what time its data is as of; a past day doesn't", asy
   }) as unknown as typeof fetch;
   const live = renderAt("/local/auxtel");
   await screen.findByRole("button", { name: today });
-  const label = await screen.findByText(/^as of \d\d:\d\d:\d\d UTC$/);
+  const label = await screen.findByText(/^as of \d\d:\d\d:\d\d UTC · 5 min ago$/);
   expect(label.closest(".title-row")).not.toBeNull();
   live.unmount();
 

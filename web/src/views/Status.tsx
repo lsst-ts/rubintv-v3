@@ -4,10 +4,11 @@ import { api } from "../lib/api";
 import { usePageTitle } from "../lib/usePageTitle";
 import {
   hasAged,
+  isStale,
   roughAge,
-  STALE_AFTER_MS,
   useLastPoll,
   useNow,
+  useVisibleSince,
   utcClock,
 } from "../lib/lastPoll";
 import {
@@ -293,11 +294,12 @@ function CacheNotice() {
 // `seconds` is null while S3 is unreachable: the last cycle to succeed says
 // nothing of the link now.
 function LastPoll({ poll }: { poll: LocationStatus }) {
-  const at = useLastPoll(poll.location);
+  const { at, heardAt } = useLastPoll(poll.location);
   const now = useNow();
+  const visibleSince = useVisibleSince();
   if (at === null) return null;
   const age = now - at;
-  const stale = age > STALE_AFTER_MS;
+  const stale = isStale({ at, heardAt }, now, visibleSince);
   const seconds =
     poll.s3_healthy && poll.s3_last_cycle_seconds > 0
       ? poll.s3_last_cycle_seconds
@@ -370,11 +372,16 @@ function RedisPill({ link }: { link: RedisLink }) {
 // server asks at least that often, and this page asks the server every 5),
 // so it reads like LastPoll's time: amber, with its age, once it has stopped
 // moving. Hidden where there is no Redis, or it has yet to answer.
-function LastRedisRead({ link }: { link: RedisLink }) {
+// `heardAt` is when this page last heard the status that gave the link: a
+// tab just back in view isn't judged on the one it held while hidden.
+function LastRedisRead({ link, heardAt }: { link: RedisLink; heardAt: number }) {
   const now = useNow();
+  const visibleSince = useVisibleSince();
   if (!link.configured || link.readAt === null) return null;
   const age = now - link.readAt;
-  const stale = !link.connected || age > STALE_AFTER_MS;
+  const stale =
+    !link.connected ||
+    isStale({ at: link.readAt, heardAt }, now, visibleSince);
   return (
     <span className="s3-latency" title="When Redis last answered the server">
       Redis last read:{" "}
@@ -450,7 +457,7 @@ export function Status() {
               </section>
             )}
           </div>
-          {redis && <LastRedisRead link={redis} />}
+          {redis && <LastRedisRead link={redis} heardAt={dataUpdatedAt} />}
         </div>
       </div>
       {isPending && <p className="skeleton">Loading status…</p>}
