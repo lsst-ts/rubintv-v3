@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 472 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 474 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -412,8 +412,8 @@ Safe to skim.
   `121fbdd`, `5adc9cf`, `f75546a`, `ba7d6a6`, `88abcfc`, `22596bc`,
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
-  `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`, and
-  the commit that noted the media types the proxy serves.
+  `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
+  `84f9162`, and the commit that noted the move to react-router 7.
 
 ---
 
@@ -1739,6 +1739,18 @@ independent of it.
 - `9f7d79d` Take react-router-dom 6.30.6, the last release of the 6
   line, for the open-redirect fix in it. `web/package.json` and the
   lockfile only
+- `dc43dd4` (later) Move to react-router 7 (7.18.7), where the
+  advisories left against the 6 line are fixed; `npm audit` of the
+  shipped dependencies now reports nothing. `web/package.json` and the
+  lockfile only: the app uses the plain routing API, and typecheck,
+  lint, the suite and the build pass unchanged. 7 wraps a navigation
+  in a React transition, which jsdom can't show, so the app was driven
+  in a headless browser on 7.18.7, on 6.30.6 and on the built bundle
+  under `/rubintv-dev`, with frames arriving: the live view, a held
+  arrow key, date steps, deep links, the not-found page and
+  `?headerless` behaved alike on all three. Worth a look on a real
+  night all the same: the live channel view (group 64) is where a late
+  render would show
 
 ---
 
