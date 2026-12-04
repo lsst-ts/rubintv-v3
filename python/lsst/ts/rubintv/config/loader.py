@@ -31,12 +31,27 @@ to the locations belonging to the running site; this is how a `usdf-k8s`
 pod sees the four buckets it can reach while a `summit` pod sees only the
 summit bucket. An unknown site is a startup error so a typo never silently
 yields an empty location list.
+
+What is refused, each with a ``ConfigError`` naming the item at fault:
+
+- a key that nothing reads, at the top level or in any item (a misspelt
+  key would otherwise be dropped and its default used);
+- a key written twice in one YAML mapping (YAML keeps the last and says
+  nothing);
+- two locations, cameras, channels of one camera, cluster-status sets or
+  admin menus of the same name;
+- a reference to something undefined: a camera in a location's groups, a
+  location in a site's list, a camera's ``metadata_from``, a mosaic tile's
+  channel, a ``primary_channel``;
+- a site that would be left with no locations;
+- a name, colour or media type of the wrong form (see ``config.models``).
 """
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import yaml
 from lsst.ts.rubintv.config.models import (
@@ -52,12 +67,86 @@ from lsst.ts.rubintv.config.models import (
     TimeSinceClock,
 )
 from lsst.ts.rubintv.logging import get_logger
+from pydantic import BaseModel, ValidationError
 
 log = get_logger(__name__)
+
+_M = TypeVar("_M", bound=BaseModel)
+
+# Every key the top level may hold. Anything else is a misspelling: left
+# alone, "bucket_configuration" would switch off the filtering by site and
+# hand a summit pod every location in the file.
+_TOP_LEVEL_KEYS = frozenset(
+    {
+        "bucket_configurations",
+        "locations",
+        "cameras",
+        "metadata_columns",
+        "locked_columns",
+        "admin_for",
+        "redis_detectors",
+        "admin_redis_menus",
+    }
+)
 
 
 class ConfigError(ValueError):
     """Raised when the YAML config is structurally invalid."""
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """``SafeLoader`` that refuses a mapping with a key written twice.
+
+    YAML itself keeps the last of them without complaint, so a second
+    ``summit:`` under ``admin_for`` would replace the first one's users.
+    """
+
+    def construct_mapping(
+        self, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[Hashable, Any]:
+        seen: set[Hashable] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if key in seen:
+                raise ConfigError(
+                    f"key {key!r} is written twice in one mapping "
+                    f"(line {key_node.start_mark.line + 1})"
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
+def _validate(model: type[_M], body: Any, what: str) -> _M:  # noqa: UP047
+    """``model.model_validate(body)``, with a failure reported as a
+    ``ConfigError`` that says which item (``what``) and which of its keys."""
+    try:
+        return model.model_validate(body)
+    except ValidationError as exc:
+        problems = "; ".join(
+            ".".join(str(part) for part in err["loc"]) + ": " + err["msg"]
+            if err["loc"]
+            else err["msg"]
+            for err in exc.errors()
+        )
+        raise ConfigError(f"{what}: {problems}") from exc
+
+
+def _rows(raw: Any, section: str) -> list[dict[str, Any]]:
+    """A top-level section that is a list of mappings."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(r, dict) for r in raw):
+        raise ConfigError(f"{section} must be a list of mappings")
+    return raw
+
+
+def _repeated(names: Iterable[str]) -> list[str]:
+    """The names that occur more than once, sorted."""
+    seen: set[str] = set()
+    again: set[str] = set()
+    for name in names:
+        (again if name in seen else seen).add(name)
+    return sorted(again)
 
 
 def load_models(
@@ -89,21 +178,33 @@ def load_models(
         raise ConfigError(f"config file not found: {path}")
 
     try:
-        raw: dict[str, Any] = yaml.safe_load(path.read_text()) or {}
+        # _UniqueKeyLoader is a SafeLoader: no arbitrary objects are built.
+        raw = yaml.load(path.read_text(), Loader=_UniqueKeyLoader) or {}  # noqa: S506
     except yaml.YAMLError as exc:  # pragma: no cover - passthrough detail
         raise ConfigError(f"invalid YAML in {path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path} must hold a mapping at its top level")
+    unknown = sorted(str(k) for k in raw.keys() - _TOP_LEVEL_KEYS)
+    if unknown:
+        raise ConfigError(
+            f"unknown top-level key(s) {unknown}; known: {sorted(_TOP_LEVEL_KEYS)}"
+        )
 
-    global_metadata = _global_metadata_columns(raw.get("metadata_columns", {}))
-    global_locked = _global_locked_columns(raw.get("locked_columns", {}))
-    cameras = _parse_cameras(raw.get("cameras", []), global_metadata, global_locked)
+    global_metadata = _global_metadata_columns(raw.get("metadata_columns") or {})
+    global_locked = _global_locked_columns(raw.get("locked_columns") or {})
+    cameras = _parse_cameras(
+        _rows(raw.get("cameras"), "cameras"), global_metadata, global_locked
+    )
 
     admin_for = _parse_admin_for(raw.get("admin_for", {}))
     bucket_configurations = _parse_bucket_configurations(
         raw.get("bucket_configurations", {})
     )
 
+    all_location_rows = _rows(raw.get("locations"), "locations")
+    _check_location_names(all_location_rows, bucket_configurations)
     allowed = _site_locations(bucket_configurations, site)
-    location_rows = _filter_location_rows(raw.get("locations", []), allowed)
+    location_rows = _filter_location_rows(all_location_rows, allowed)
 
     locations = _parse_locations(
         location_rows,
@@ -113,10 +214,12 @@ def load_models(
         allow_admin_wildcard=allow_admin_wildcard,
     )
 
-    redis_detectors = [
-        RedisDetector.model_validate(r) for r in raw.get("redis_detectors", [])
-    ]
-    admin_redis_menus = _parse_admin_redis_menus(raw.get("admin_redis_menus", []))
+    redis_detectors = _parse_redis_detectors(
+        _rows(raw.get("redis_detectors"), "redis_detectors")
+    )
+    admin_redis_menus = _parse_admin_redis_menus(
+        _rows(raw.get("admin_redis_menus"), "admin_redis_menus")
+    )
 
     return Models(
         locations=locations,
@@ -165,10 +268,14 @@ def _parse_cameras(
 ) -> dict[str, Camera]:
     cameras: dict[str, Camera] = {}
     for row in rows:
-        channels = [_parse_channel(c) for c in row.get("channels", [])]
-        body = _normalise_camera(row)
+        what = f"camera {row.get('name')!r}"
+        channels = [
+            _parse_channel(c, what)
+            for c in _rows(row.get("channels"), f"{what} channels")
+        ]
+        body = _normalise_camera(row, what)
         body["channels"] = channels
-        camera = Camera.model_validate(body)
+        camera = _validate(Camera, body, what)
         if camera.name in cameras:
             raise ConfigError(f"duplicate camera definition: {camera.name}")
         cameras[camera.name] = camera
@@ -194,71 +301,91 @@ def _parse_cameras(
         )
 
     # Resolve metadata_from inheritance after the global merge so an inheritor
-    # picks up the merged columns of its source.
-    for name, camera in list(cameras.items()):
-        if camera.metadata_from is None:
-            continue
-        source = cameras.get(camera.metadata_from)
-        if source is None:
-            raise ConfigError(
-                f"camera {name!r} inherits metadata_from unknown camera "
-                f"{camera.metadata_from!r}"
+    # picks up the merged columns of its source. A source may itself inherit,
+    # so each camera is resolved through its whole chain, whatever order the
+    # file lists them in.
+    resolved: dict[str, Camera] = {}
+
+    def resolve(name: str, chain: tuple[str, ...]) -> Camera:
+        if name in resolved:
+            return resolved[name]
+        camera = cameras[name]
+        if camera.metadata_from is not None:
+            if camera.metadata_from not in cameras:
+                raise ConfigError(
+                    f"camera {name!r} inherits metadata_from unknown camera "
+                    f"{camera.metadata_from!r}"
+                )
+            if camera.metadata_from in (*chain, name):
+                raise ConfigError(
+                    "metadata_from goes round in a circle: "
+                    + " -> ".join((*chain, name, camera.metadata_from))
+                )
+            source = resolve(camera.metadata_from, (*chain, name))
+            camera = camera.model_copy(
+                update={
+                    "metadata_columns": {
+                        **source.metadata_columns,
+                        **camera.metadata_columns,
+                    },
+                    "locked_columns": _dedup(
+                        source.locked_columns + camera.locked_columns
+                    ),
+                    "metadata_from": None,
+                }
             )
-        inherited = {**source.metadata_columns, **camera.metadata_columns}
-        inherited_locked = _dedup(source.locked_columns + camera.locked_columns)
-        cameras[name] = camera.model_copy(
-            update={
-                "metadata_columns": inherited,
-                "locked_columns": inherited_locked,
-                "metadata_from": None,
-            }
-        )
+        resolved[name] = camera
+        return camera
 
-    return cameras
+    return {name: resolve(name, ()) for name in cameras}
 
 
-def _parse_channel(row: dict[str, Any]) -> Channel:
+def _parse_channel(row: dict[str, Any], camera: str) -> Channel:
     """Normalise a channel row. Accepts ``color`` as a synonym for
     ``colour``."""
     if "color" in row and "colour" not in row:
         row = {**row, "colour": row["color"]}
         row.pop("color", None)
-    return Channel.model_validate(row)
+    return _validate(Channel, row, f"{camera} channel {row.get('name')!r}")
 
 
-def _normalise_camera(row: dict[str, Any]) -> dict[str, Any]:
+def _normalise_camera(row: dict[str, Any], what: str) -> dict[str, Any]:
     """Translate legacy field names to the model's canonical names."""
     body = dict(row)
     body.pop("channels", None)
     if "time_since_clock" in body and isinstance(body["time_since_clock"], dict):
-        body["time_since_clock"] = TimeSinceClock.model_validate(
-            body["time_since_clock"]
+        body["time_since_clock"] = _validate(
+            TimeSinceClock, body["time_since_clock"], f"{what} time_since_clock"
         )
     if "extra_buttons" in body:
         body["extra_buttons"] = [
-            _normalise_extra_button(b) for b in body["extra_buttons"]
+            _normalise_extra_button(b, what)
+            for b in _rows(body["extra_buttons"], f"{what} extra_buttons")
         ]
     if "mosaic_view_meta" in body:
         body["mosaic_view_meta"] = [
-            _normalise_mosaic_entry(m) for m in body["mosaic_view_meta"]
+            _normalise_mosaic_entry(m, what)
+            for m in _rows(body["mosaic_view_meta"], f"{what} mosaic_view_meta")
         ]
     return body
 
 
-def _normalise_extra_button(row: dict[str, Any]) -> ExtraButton:
+def _normalise_extra_button(row: dict[str, Any], camera: str) -> ExtraButton:
     body = {**row}
     if "linkURL" in body:
         body["link_url"] = body.pop("linkURL")
-    return ExtraButton.model_validate(body)
+    return _validate(ExtraButton, body, f"{camera} extra button {row.get('name')!r}")
 
 
-def _normalise_mosaic_entry(row: dict[str, Any]) -> MosaicViewEntry:
+def _normalise_mosaic_entry(row: dict[str, Any], camera: str) -> MosaicViewEntry:
     body = {**row}
     if "mediaType" in body:
         body["media_type"] = body.pop("mediaType")
     if "metaColumns" in body:
         body["meta_columns"] = body.pop("metaColumns")
-    return MosaicViewEntry.model_validate(body)
+    return _validate(
+        MosaicViewEntry, body, f"{camera} mosaic tile {row.get('channel')!r}"
+    )
 
 
 def _parse_bucket_configurations(
@@ -272,8 +399,35 @@ def _parse_bucket_configurations(
             raise ConfigError(
                 f"bucket_configurations[{site!r}] must be a list of location names"
             )
+        if not names:
+            raise ConfigError(
+                f"bucket_configurations[{site!r}] lists no locations: a pod "
+                "started for that site would have nothing to show"
+            )
         out[str(site)] = [str(n) for n in names]
     return out
+
+
+def _check_location_names(
+    rows: list[dict[str, Any]], bucket_configurations: dict[str, list[str]]
+) -> None:
+    """Refuse two locations of one name, and a site that lists a location
+    the file doesn't define.
+
+    Checked over every location in the file, before the site's filter: a
+    misspelt name in a site's list would otherwise only show as that site
+    coming up with a location missing, or with none at all.
+    """
+    names = [str(r.get("name")) for r in rows]
+    repeated = _repeated(names)
+    if repeated:
+        raise ConfigError(f"duplicate location definition: {repeated}")
+    for site, listed in bucket_configurations.items():
+        missing = sorted(set(listed) - set(names))
+        if missing:
+            raise ConfigError(
+                f"bucket_configurations[{site!r}] names unknown location(s) {missing}"
+            )
 
 
 def _site_locations(
@@ -331,7 +485,14 @@ def _parse_locations(
         site_admins = [u for u in site_admins if u != "*"]
     for row in rows:
         body = _normalise_location(row)
+        what = f"location {body.get('name')!r}"
         groups: dict[str, list[str]] = body.get("camera_groups", {}) or {}
+        if not isinstance(groups, dict) or not all(
+            isinstance(names, list) for names in groups.values()
+        ):
+            raise ConfigError(
+                f"{what} camera_groups must map a group to a list of cameras"
+            )
         resolved: list[Camera] = []
         seen: set[str] = set()
         for group, names in groups.items():
@@ -351,7 +512,7 @@ def _parse_locations(
         # honoured by the admin gate.
         body["admin_users"] = list(site_admins)
 
-        locations.append(Location.model_validate(body))
+        locations.append(_validate(Location, body, what))
     return locations
 
 
@@ -372,18 +533,41 @@ def _parse_admin_for(raw: Any) -> dict[str, list[str]]:
         return {}
     if not isinstance(raw, dict):
         raise ConfigError("admin_for must be a mapping of site -> list of users")
-    return {str(site): [str(u) for u in users] for site, users in raw.items()}
+    out: dict[str, list[str]] = {}
+    for site, users in raw.items():
+        # A bare name is a string, and a string is a sequence: "mfl" would
+        # make admins of "m", "f" and "l".
+        if not isinstance(users, list):
+            raise ConfigError(f"admin_for[{site!r}] must be a list of users")
+        out[str(site)] = [str(u) for u in users]
+    return out
+
+
+def _parse_redis_detectors(rows: list[dict[str, Any]]) -> list[RedisDetector]:
+    detectors = [
+        _validate(RedisDetector, row, f"redis detector {row.get('name')!r}")
+        for row in rows
+    ]
+    for field in ("name", "key"):
+        repeated = _repeated(getattr(d, field) for d in detectors)
+        if repeated:
+            raise ConfigError(f"redis_detectors repeat the {field}(s) {repeated}")
+    return detectors
 
 
 def _parse_admin_redis_menus(rows: list[dict[str, Any]]) -> list[AdminRedisMenu]:
     out: list[AdminRedisMenu] = []
     for row in rows:
-        items = [AdminRedisMenuItem.from_raw(item) for item in row.get("items", [])]
-        out.append(
-            AdminRedisMenu(
-                title=row["title"],
-                key=row["key"],
-                items=items,
-            )
-        )
+        what = f"admin menu {row.get('title')!r}"
+        raw_items = row.get("items") or []
+        if not isinstance(raw_items, list):
+            raise ConfigError(f"{what} items must be a list")
+        try:
+            items = [AdminRedisMenuItem.from_raw(item) for item in raw_items]
+        except ValueError as exc:
+            raise ConfigError(f"{what}: {exc}") from exc
+        out.append(_validate(AdminRedisMenu, {**row, "items": items}, what))
+    repeated = _repeated(menu.key for menu in out)
+    if repeated:
+        raise ConfigError(f"admin_redis_menus repeat the key(s) {repeated}")
     return out

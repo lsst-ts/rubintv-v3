@@ -24,27 +24,127 @@
 These replace the loose dict parsing of the old ``models_data.yaml``. The
 loader (:mod:`rubintv.config.loader`) parses YAML into these models and
 fails loudly on bad config (unknown camera references, etc.) at startup.
+
+Every model here refuses a key it doesn't define (``_Strict``): a misspelt
+key would otherwise be dropped and its default used, which for a
+location's endpoint means polling the wrong server without a word. Names
+that become URL and S3 path segments are held to a pattern and kept off
+the words the app's own routes use.
 """
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, model_validator
+import re
+from collections.abc import Callable
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+
+# The fixed words of the app's URLs, which a location, camera or channel of
+# the same name would hide behind or be hidden by. A location is the first
+# segment under the prefix, beside the site-wide pages (web/src/routes.tsx),
+# the backend's own mounts (spa.py) and the old app's "slac" (see
+# legacy_redirects.py, as for the rest); a camera is the second, a channel
+# the third. tests/test_config.py checks these against those files.
+RESERVED_LOCATION_NAMES = frozenset(
+    {
+        "status",
+        "detectors",
+        "admin",
+        "guide",
+        "api",
+        "ws",
+        "ddv",
+        "exp_checker",
+        "internal",
+        "assets",
+        "slac",
+    }
+)
+RESERVED_CAMERA_NAMES = frozenset({"cluster-status"})
+RESERVED_CHANNEL_NAMES = frozenset(
+    {
+        "channels",
+        "nightly-summary",
+        "night-report",
+        "allsky",
+        "mosaic",
+        "event",
+        "historical",
+        "night_report",
+        "date",
+        "current",
+    }
+)
+
+_NAME = re.compile(r"[a-z0-9_-]+")
+_SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
+_COLOUR = re.compile(
+    r"#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\([0-9.,%\s]+\)"
+)
 
 
-class Channel(BaseModel):
+def _name(kind: str, reserved: frozenset[str]) -> Callable[[str], str]:
+    """A check for the name of a ``kind``, which is a URL path segment."""
+
+    def check(value: str) -> str:
+        if not _NAME.fullmatch(value):
+            raise ValueError(
+                f"{kind} name {value!r} must be lower-case letters, digits, '_' or '-'"
+            )
+        if value in reserved:
+            raise ValueError(f"{kind} name {value!r} is a word the app's own URLs use")
+        return value
+
+    return check
+
+
+def _segment(value: str) -> str:
+    """A check for one S3 path segment: no ``/``, and not ``.`` or ``..``."""
+    if not _SEGMENT.fullmatch(value) or value in {".", ".."}:
+        raise ValueError(f"{value!r} is not a single path segment")
+    return value
+
+
+def _colour(value: str) -> str:
+    """A check for a colour: the app writes it into the page's styles."""
+    if not _COLOUR.fullmatch(value):
+        raise ValueError(
+            f"{value!r} is not a colour: use #rgb, #rrggbb (with or without "
+            "alpha) or rgb()/rgba()"
+        )
+    return value
+
+
+LocationName = Annotated[
+    str, AfterValidator(_name("location", RESERVED_LOCATION_NAMES))
+]
+CameraName = Annotated[str, AfterValidator(_name("camera", RESERVED_CAMERA_NAMES))]
+ChannelName = Annotated[str, AfterValidator(_name("channel", RESERVED_CHANNEL_NAMES))]
+Segment = Annotated[str, AfterValidator(_segment)]
+Colour = Annotated[str, AfterValidator(_colour)]
+
+
+class _Strict(BaseModel):
+    """The base of every config model: an unknown key is an error."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class Channel(_Strict):
     """A single data product stream within a camera.
 
     A channel maps to an S3 path segment; see the key patterns in the design
     doc (``{camera}/{day_obs}/{channel}/{seq}/{file}``).
     """
 
-    name: str
+    name: ChannelName
     title: str
     label: str = ""
-    colour: str | None = None
-    text_colour: str | None = None
+    colour: Colour | None = None
+    text_colour: Colour | None = None
     icon: str | None = None
-    prefix: str | None = None
+    prefix: Segment | None = None
     """Optional override of the path segment used in S3 keys for this channel
     (defaults to ``name``). The few legacy channels that store under a
     different segment than their display name use this."""
@@ -58,17 +158,17 @@ class Channel(BaseModel):
         return self
 
 
-class MosaicViewEntry(BaseModel):
+class MosaicViewEntry(_Strict):
     """One tile on a camera's mosaic page (a channel rendered as
     image/video)."""
 
     channel: str
-    media_type: str = "image"
+    media_type: Literal["image", "video"] = "image"
     """``image`` or ``video``; drives the rendered element."""
     meta_columns: list[str] = Field(default_factory=list)
 
 
-class ExtraButton(BaseModel):
+class ExtraButton(_Strict):
     """An extra navigation button shown on the camera header."""
 
     title: str
@@ -76,23 +176,23 @@ class ExtraButton(BaseModel):
     link_url: str
     """Relative URL within the camera (e.g. ``mosaic``)."""
     logo: str | None = None
-    text_colour: str | None = None
+    text_colour: Colour | None = None
 
 
-class TimeSinceClock(BaseModel):
+class TimeSinceClock(_Strict):
     """A camera-specific 'time since last X' clock shown on the header."""
 
     label: str
 
 
-class Camera(BaseModel):
+class Camera(_Strict):
     """A camera/instrument with its channels and metadata columns."""
 
-    name: str
+    name: CameraName
     title: str
     online: bool = True
     logo: str | None = None
-    text_colour: str | None = None
+    text_colour: Colour | None = None
     text_shadow: bool = False
     icon: str | None = None
     channels: list[Channel] = Field(default_factory=list)
@@ -114,7 +214,7 @@ class Camera(BaseModel):
     image_viewer_link: str | None = None
     quicklook_viewer_link: str | None = None
     night_report_label: str | None = None
-    night_report_prefix: str | None = None
+    night_report_prefix: Segment | None = None
     copy_row_template: str | None = None
     """A printf-style template for a 'copy row' admin action — interpolates
     ``{dayObs}`` and ``{seqNum}``."""
@@ -126,6 +226,25 @@ class Camera(BaseModel):
     time_since_clock: TimeSinceClock | None = None
     extra_buttons: list[ExtraButton] = Field(default_factory=list)
     mosaic_view_meta: list[MosaicViewEntry] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _channels_are_distinct_and_referenced_ones_exist(self) -> Camera:
+        """Two channels of one name would share a URL and an S3 prefix, with
+        the first hiding the second; a mosaic tile for a channel the camera
+        lacks would draw nothing."""
+        names = [c.name for c in self.channels]
+        repeated = sorted({n for n in names if names.count(n) > 1})
+        if repeated:
+            raise ValueError(
+                f"camera {self.name!r} defines channel(s) {repeated} more than once"
+            )
+        for tile in self.mosaic_view_meta:
+            if tile.channel not in names:
+                raise ValueError(
+                    f"camera {self.name!r} mosaic_view_meta names channel "
+                    f"{tile.channel!r}, which is not one of its channels"
+                )
+        return self
 
     @model_validator(mode="after")
     def _default_primary_channel(self) -> Camera:
@@ -147,16 +266,16 @@ class Camera(BaseModel):
         return next((c for c in self.channels if c.name == name), None)
 
 
-class Location(BaseModel):
+class Location(_Strict):
     """A deployment-visible location with its cameras, grouped for display."""
 
-    name: str
+    name: LocationName
     title: str
     bucket: str
     profile: str | None = None
     endpoint: str | None = None
     logo: str | None = None
-    text_colour: str | None = None
+    text_colour: Colour | None = None
     text_shadow: bool = False
     is_teststand: bool = False
     has_cluster_status: bool = False
@@ -173,14 +292,14 @@ class Location(BaseModel):
         return next((c for c in self.cameras if c.name == name), None)
 
 
-class RedisDetector(BaseModel):
+class RedisDetector(_Strict):
     """One Redis-backed cluster-status stream observed by the live UI."""
 
     key: str
     name: str
 
 
-class AdminRedisMenuItem(BaseModel):
+class AdminRedisMenuItem(_Strict):
     """A choice within an admin-controlled Redis-backed menu."""
 
     label: str
@@ -195,7 +314,7 @@ class AdminRedisMenuItem(BaseModel):
         raise ValueError(f"invalid admin redis menu item: {raw!r}")
 
 
-class AdminRedisMenu(BaseModel):
+class AdminRedisMenu(_Strict):
     """An admin-controlled Redis-backed selection menu (e.g. AOS pipeline)."""
 
     title: str
@@ -203,7 +322,7 @@ class AdminRedisMenu(BaseModel):
     items: list[AdminRedisMenuItem] = Field(default_factory=list)
 
 
-class Models(BaseModel):
+class Models(_Strict):
     """The fully-resolved configuration tree loaded from YAML."""
 
     locations: list[Location] = Field(default_factory=list)

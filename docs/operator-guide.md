@@ -60,6 +60,38 @@ from the YAML at `RUBINTV_MODELS_PATH`.
 | `RUBINTV_LOG_LEVEL`           | `INFO`                     | Log level.                                                    |
 | `RUBINTV_JSON_LOGS`           | `false` (dev), `true` (img)| JSON logs in production.                                      |
 
+### The cameras and locations file
+
+The YAML is checked whole when the app starts, and a fault stops the
+start with a `ConfigError` that names the item: a pod with a bad file
+never serves. What is refused:
+
+- a key nothing reads, at the top level or in any location, camera,
+  channel, button, mosaic tile, cluster-status set or admin menu. A
+  misspelt key is the usual cause (`endpointurl`, `text_color`); the
+  legacy spellings the old app used (`bucket_name`, `color`, `linkURL`,
+  `mediaType`) are still read;
+- a key written twice in one mapping, which YAML would settle by keeping
+  the last;
+- two locations, cameras, channels of one camera, cluster-status sets or
+  admin menus of one name;
+- a name that isn't defined: a camera in a location's groups, a location
+  in a site's `bucket_configurations` list, a camera's `metadata_from`
+  (which may chain, but not in a circle), a mosaic tile's channel, a
+  `primary_channel`;
+- a site whose list is empty, or an `admin_for` entry that isn't a list;
+- a location, camera or channel name that isn't lower-case letters,
+  digits, `_` or `-`, or that is a word the app's own URLs use (`admin`,
+  `status`, `mosaic`, `current` and the like);
+- a colour that isn't `#rgb`, `#rrggbb` (with or without alpha) or
+  `rgb()`/`rgba()`, and a mosaic `mediaType` other than `image` or
+  `video`.
+
+The file is checked for every site, not only the one the pod runs as,
+so a mistake in another site's entries stops this one too. The top-level
+`metadata_columns` and `locked_columns` maps are the exception: a camera
+name there that no camera has is skipped.
+
 ### Container entrypoint
 
 The image's entrypoint, [scripts/start.sh](../scripts/start.sh), builds the
