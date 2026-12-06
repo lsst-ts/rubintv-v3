@@ -26,11 +26,12 @@ from __future__ import annotations
 import os
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+import anyio
 import boto3
 import httpx
 import pytest
@@ -39,6 +40,7 @@ from fastapi.testclient import TestClient
 from lsst.ts.rubintv.app import create_app
 from lsst.ts.rubintv.config.settings import Settings
 from moto import mock_aws
+from starlette.testclient import WebSocketTestSession
 
 # The models YAML now ships inside the package; point tests at the packaged
 # copy so there is a single source of truth. It's a real file on disk in a
@@ -164,6 +166,42 @@ def no_settings_env() -> Iterator[None]:
         yield
 
 
+# How long a test waits for a WebSocket frame before it fails. Generous on
+# purpose: it bounds a hung test, it is not a timing assertion.
+WS_RECEIVE_SECONDS = 30.0
+
+
+@pytest.fixture(autouse=True)
+def ws_receive_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail a test whose WebSocket read never returns, instead of hanging.
+
+    Starlette's test session waits for a frame without limit. A server that
+    stopped sending (a dead pump, a snapshot never sent) therefore stalled
+    the whole run until the job was killed, with nothing to say which test
+    it was. The wait is given a deadline here, inside the session's own
+    loop, so the read ends and the test fails by name.
+    """
+    original = WebSocketTestSession.receive
+
+    def receive(self: WebSocketTestSession) -> Any:
+        frames = getattr(self, "_send_rx", None)
+        if frames is None:  # pragma: no cover - another Starlette's internals
+            return original(self)
+
+        async def within_deadline() -> Any:
+            with anyio.fail_after(WS_RECEIVE_SECONDS):
+                return await frames.receive()
+
+        try:
+            return self.portal.call(within_deadline)
+        except TimeoutError:
+            raise AssertionError(
+                f"nothing arrived on the WebSocket in {WS_RECEIVE_SECONDS:g} s"
+            ) from None
+
+    monkeypatch.setattr(WebSocketTestSession, "receive", receive)
+
+
 @pytest.fixture
 def settings() -> Settings:
     """Settings pointed at the repo's sample config, no Redis, no cache.
@@ -190,16 +228,30 @@ def s3_bucket() -> Iterator[None]:
         yield
 
 
+def wait_until(predicate: Callable[[], bool], timeout: float = 30.0) -> bool:
+    """Poll ``predicate`` until it holds. The budget is generous on purpose:
+    it bounds a hung test, it is not a timing assertion.
+
+    Assert on what it returns. A wait that runs out and is carried on from
+    fails later, somewhere else, for a reason that names neither.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
 @pytest.fixture
 def client(settings: Settings, s3_bucket: None) -> Iterator[TestClient]:
     """A TestClient with the lifespan run (store, poll engine started).
 
-    Waits briefly for the first poll to flip readiness.
+    Waits for the first poll to flip readiness.
     """
     app = create_app(settings)
     with PrefixedTestClient(app) as test_client:
-        for _ in range(40):
-            if test_client.get("/api/health/ready").json()["ready"]:
-                break
-            time.sleep(0.05)
+        assert wait_until(
+            lambda: bool(test_client.get("/api/health/ready").json()["ready"])
+        ), "the app never became ready"
         yield test_client

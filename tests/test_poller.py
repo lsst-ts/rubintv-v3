@@ -30,9 +30,12 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from lsst.ts.rubintv.config.models import Location
 from lsst.ts.rubintv.data.events import ObjectKind
 from lsst.ts.rubintv.data.source import S3Poller
@@ -47,6 +50,7 @@ class PollerFixture:
     poller: S3Poller
     put: object  # boto3 client; typed loosely to avoid stub gymnastics
     delete: object
+    client: Any  # the client the poller lists with
 
 
 @pytest.fixture
@@ -64,7 +68,9 @@ def poller() -> Iterator[PollerFixture]:
         def delete(key: str) -> None:
             s3.delete_object(Bucket=BUCKET, Key=key)
 
-        yield PollerFixture(poller=p, put=put, delete=delete)
+        yield PollerFixture(
+            poller=p, put=put, delete=delete, client=pool.client_for("local")
+        )
 
 
 def test_scan_reports_everything_as_created(poller: PollerFixture) -> None:
@@ -103,6 +109,70 @@ def test_keys_carry_the_whole_listing(poller: PollerFixture) -> None:
         "auxtel/2026-04-10/monitor/000001/a.png",
         "auxtel/2026-04-11/metadata.json",
     }
+
+
+# S3 answers a listing a thousand entries at a time.
+PAGE = 1000
+
+
+def fail_listing_after(client: Any, pages: int) -> None:
+    """Let ``pages`` listing requests through, then fail each one after."""
+    seen = 0
+
+    def before_call(**_: Any) -> None:
+        nonlocal seen
+        seen += 1
+        if seen > pages:
+            raise EndpointConnectionError(endpoint_url="https://s3.test")
+
+    client.meta.events.register("before-call.s3.ListObjectsV2", before_call)
+
+
+def test_scan_follows_a_listing_past_its_first_page(poller: PollerFixture) -> None:
+    # The store drops whatever a listing leaves out, so a scan that stopped
+    # at the first page would take every later frame of a busy night out of
+    # the index. A night of LSSTCam is several pages.
+    keys = {f"lsstcam/2026-04-10/c/{seq:06d}/a.png" for seq in range(1, PAGE + 501)}
+    for key in keys:
+        poller.put(key)  # type: ignore[operator]
+    result = poller.poller.scan("local", "lsstcam/2026-04-10/")
+    assert result.keys == keys
+    assert len(result.events) == len(keys)
+
+
+def test_scan_fails_whole_when_a_later_page_does(poller: PollerFixture) -> None:
+    # Half a listing can't be told from a whole one once it is returned, and
+    # the store would drop the half that is missing. The scan raises instead,
+    # and nothing is reconciled against it.
+    for seq in range(1, PAGE + 2):
+        poller.put(f"lsstcam/2026-04-10/c/{seq:06d}/a.png")  # type: ignore[operator]
+    fail_listing_after(poller.client, pages=1)
+    with pytest.raises(EndpointConnectionError):
+        poller.poller.scan("local", "lsstcam/2026-04-10/")
+
+
+def test_list_dates_follows_a_listing_past_its_first_page(
+    poller: PollerFixture,
+) -> None:
+    # The full sweep goes through the dates this names and drops the rest,
+    # and a camera passes a thousand dates in under three years.
+    dates = {
+        (date(2023, 1, 1) + timedelta(days=n)).isoformat() for n in range(PAGE + 5)
+    }
+    for day in dates:
+        poller.put(f"lsstcam/{day}/c/000001/a.png")  # type: ignore[operator]
+    assert poller.poller.list_dates("local", "lsstcam") == dates
+
+
+def test_list_dates_fails_whole_when_a_later_page_does(
+    poller: PollerFixture,
+) -> None:
+    for n in range(PAGE + 5):
+        day = (date(2023, 1, 1) + timedelta(days=n)).isoformat()
+        poller.put(f"lsstcam/{day}/c/000001/a.png")  # type: ignore[operator]
+    fail_listing_after(poller.client, pages=1)
+    with pytest.raises(EndpointConnectionError):
+        poller.poller.list_dates("local", "lsstcam")
 
 
 def test_events_are_emitted_in_sorted_key_order(poller: PollerFixture) -> None:

@@ -23,7 +23,15 @@
 
 from __future__ import annotations
 
+import threading
+
+import pytest
 from fastapi.testclient import TestClient
+from lsst.ts.rubintv.app import create_app
+from lsst.ts.rubintv.config.settings import Settings
+from lsst.ts.rubintv.data.source import S3Poller, ScanResult
+
+from tests.conftest import PrefixedTestClient, wait_until
 
 
 def test_live(client: TestClient) -> None:
@@ -34,8 +42,38 @@ def test_live(client: TestClient) -> None:
     assert "version" in body
 
 
-def test_ready_when_app_assembled(client: TestClient) -> None:
-    # The lifespan marks the app ready in Phase 1.
+def test_ready_once_the_first_poll_has_ended(client: TestClient) -> None:
+    # The ``client`` fixture waits for the first poll.
     resp = client.get("/api/health/ready")
     assert resp.status_code == 200
     assert resp.json() == {"ready": True}
+
+
+def test_not_ready_until_the_first_poll_has_ended(
+    settings: Settings, s3_bucket: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Readiness is what keeps requests off a pod whose store is still empty:
+    # until today's first listing is in, every page would say there is no
+    # data. The first listing is held here, so however long the checks take
+    # the app can't have become ready behind them.
+    release = threading.Event()
+    scan = S3Poller.scan
+
+    def held(self: S3Poller, location: str, prefix: str) -> ScanResult:
+        release.wait(60)
+        return scan(self, location, prefix)
+
+    monkeypatch.setattr(S3Poller, "scan", held)
+    with PrefixedTestClient(create_app(settings)) as client:
+        try:
+            resp = client.get("/api/health/ready")
+            assert resp.status_code == 503
+            assert resp.json() == {"ready": False}
+            assert client.get("/api/health/status").json()["ready"] is False
+            # Being alive doesn't wait for it.
+            assert client.get("/api/health/live").status_code == 200
+        finally:
+            release.set()
+        assert wait_until(lambda: client.get("/api/health/ready").status_code == 200)
+        assert client.get("/api/health/ready").json() == {"ready": True}
+        assert client.get("/api/health/status").json()["ready"] is True

@@ -146,6 +146,19 @@ def test_instance_env_defaults_to_prod_and_reads_the_env(
     assert Settings(_env_file=None).instance_env == "dev"
 
 
+def test_admin_wildcard_is_off_by_default_and_reads_the_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Off unless the deployment says otherwise: see the loader, which drops
+    # an ``admin_for: ["*"]`` without it.
+    monkeypatch.delenv("RUBINTV_ALLOW_ADMIN_WILDCARD", raising=False)
+    assert Settings(_env_file=None).allow_admin_wildcard is False
+    monkeypatch.setenv("RUBINTV_ALLOW_ADMIN_WILDCARD", "true")
+    assert Settings(_env_file=None).allow_admin_wildcard is True
+    monkeypatch.setenv("RUBINTV_ALLOW_ADMIN_WILDCARD", "false")
+    assert Settings(_env_file=None).allow_admin_wildcard is False
+
+
 def test_instance_env_rejects_unknown_values(monkeypatch: pytest.MonkeyPatch) -> None:
     # A typo fails startup loudly rather than silently serving as prod.
     monkeypatch.setenv("RUBINTV_INSTANCE_ENV", "staging")

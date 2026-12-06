@@ -134,11 +134,43 @@ def test_corrupt_file_is_skipped(tmp_path: Path) -> None:
 
 
 def test_version_mismatch_skipped(tmp_path: Path) -> None:
+    # The slice is whole and would load: only its version says it was written
+    # to another layout, whose fields may not mean what this one's do.
     cache = DiskCache(tmp_path)
     cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    assert cache.load_all() != {}
     slice_path = next((tmp_path / CACHE_VERSION).glob("*/*/*.json"))
-    slice_path.write_text('{"version": "v0", "channels": {}}')
+    raw = json.loads(slice_path.read_text())
+    assert raw["version"] == CACHE_VERSION
+    raw["version"] = "v0"
+    slice_path.write_text(json.dumps(raw))
     assert cache.load_all() == {}
+
+
+def test_a_write_that_fails_part_way_leaves_the_slice_it_had(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A write cut short (a full volume, a pod killed) must not leave half a
+    # slice where a whole one was: the next start would skip it and list the
+    # date from the bucket again. The new text goes to a file of its own
+    # and takes the slice's place only once it is all there.
+    cache = DiskCache(tmp_path)
+    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    before = cache.load_all()
+    write_text = Path.write_text
+
+    def cut_short(self: Path, data: str, *args: object, **kwargs: object) -> int:
+        write_text(self, data[: len(data) // 2])
+        raise OSError(28, "No space left on device", str(self))
+
+    monkeypatch.setattr(Path, "write_text", cut_short)
+    grown = sample_index()
+    grown.channels["witness_detector"].add(6)
+    cache.write("local", "lsstcam", "2026-04-10", grown)
+    monkeypatch.undo()
+
+    assert cache.write_error is not None
+    assert cache.load_all() == before
 
 
 def test_wrong_shape_file_is_skipped(tmp_path: Path) -> None:
@@ -181,9 +213,13 @@ def test_delete_removes_one_slice(tmp_path: Path) -> None:
 
 
 def test_delete_missing_slice_is_noop(tmp_path: Path) -> None:
-    # Deleting an already-gone slice must not raise (idempotent eviction).
+    # Deleting an already-gone slice must not raise (idempotent eviction),
+    # isn't reported as a failure, and leaves the slices that are there.
     cache = DiskCache(tmp_path)
+    cache.write("local", "auxtel", "2026-04-10", sample_index())
     cache.delete("local", "auxtel", "1970-01-01")
+    assert cache.write_error is None
+    assert set(cache.load_all()[("local", "auxtel")]) == {"2026-04-10"}
 
 
 def test_delete_disabled_is_noop() -> None:

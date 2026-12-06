@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import pytest
 from lsst.ts.rubintv.data.nrtext import parse_text_items
 
 NEW = "2026-04-10"  # on/after cutoff
@@ -130,15 +131,30 @@ def test_old_format_links_require_label_and_url() -> None:
     assert items == []
 
 
-def test_links_with_unsafe_url_scheme_are_rejected() -> None:
+@pytest.mark.parametrize(
+    "url",
+    [
+        "javascript:alert(1)",
+        "JavaScript:alert(1)",
+        "  javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "vbscript:msgbox(1)",
+        "file:///etc/passwd",
+        "//elsewhere.example/x",
+        "elsewhere.example/x",
+        "",
+    ],
+)
+def test_links_with_unsafe_url_scheme_are_rejected(url: str) -> None:
     # Night-report text is operator-authored; a javascript: (or data:) URL
     # must not survive parsing, or it would reach an <a href> and run in this
-    # origin.
+    # origin. What passes is a short list of schemes, so one nobody thought
+    # to name is refused with the rest.
     raw = [
         {
             "type": "links",
             "title": "L",
-            "content": [{"text": "x", "url": "javascript:alert(1)"}],
+            "content": [{"text": "x", "url": url}],
         },
     ]
     # The whole links item fails validation (one bad url) and is dropped.

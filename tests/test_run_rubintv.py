@@ -96,15 +96,32 @@ def test_log_level_flag_beats_bad_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert parse_args(["-l", "debug"]).log_level == "debug"
 
 
-def test_configure_logging_accepts_trace() -> None:
+def test_configure_logging_accepts_trace(monkeypatch: pytest.MonkeyPatch) -> None:
     # The stdlib has no TRACE level; configure_logging must map it to DEBUG
     # rather than KeyError-ing app startup (CrashLoopBackOff when an operator
-    # turns logging up).
-    from lsst.ts.rubintv.logging import configure_logging
+    # turns logging up). A name it doesn't know gets INFO, and says so.
+    import io
 
-    configure_logging(json_logs=False, level="trace")
-    configure_logging(json_logs=False, level="unknown-level")  # degrades to INFO
-    configure_logging(json_logs=False, level="INFO")  # restore default
+    from lsst.ts.rubintv.logging import configure_logging, get_logger
+
+    def lines_at(level: str) -> str:
+        # Swapped only while configured this way (see the test below).
+        out = io.StringIO()
+        with monkeypatch.context() as patched:
+            patched.setattr("sys.stdout", out)
+            configure_logging(json_logs=True, level=level)
+            get_logger("test").debug("a.debug.line")
+            get_logger("test").info("an.info.line")
+        return out.getvalue()
+
+    try:
+        trace = lines_at("trace")
+        assert "a.debug.line" in trace and "an.info.line" in trace
+        unknown = lines_at("unknown-level")
+        assert "a.debug.line" not in unknown and "an.info.line" in unknown
+        assert "logging.level.unknown" in unknown
+    finally:
+        configure_logging(json_logs=False, level="INFO")  # restore default
 
 
 def test_json_logs_render_the_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
