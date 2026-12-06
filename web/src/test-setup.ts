@@ -1,5 +1,35 @@
 import { act } from "@testing-library/react";
+// @ts-expect-error - the app's program has no Node types, and wants none.
+import { transferableAbortController } from "node:util";
 import { vi } from "vitest";
+
+// Two places where Node's globals and jsdom's meet badly. Both are the test
+// environment's doing, not the app's: a browser has one of each.
+//
+// Storage. Node 25 and later have a localStorage of their own, which is
+// undefined unless Node is given a file to keep it in, and the environment
+// leaves a global Node already has where it is. Every test that touched
+// storage failed there. jsdom's are the ones a page gets.
+const page = (globalThis as unknown as { jsdom: { window: Window } }).jsdom
+  .window;
+for (const name of ["localStorage", "sessionStorage"] as const) {
+  Object.defineProperty(globalThis, name, {
+    value: page[name],
+    configurable: true,
+    writable: true,
+  });
+}
+
+// Abort signals. The environment puts jsdom's AbortController in place of
+// Node's, but Request is Node's (jsdom has none), and from Node 24 it takes
+// only Node's own signals: "Expected signal to be an instance of
+// AbortSignal". The data router makes a Request with a signal for every
+// navigation, so each one failed. Nothing here hands a signal to the DOM,
+// only to fetch and to Request, so Node's pair goes back in.
+const nodeAbort = transferableAbortController() as AbortController;
+globalThis.AbortController =
+  nodeAbort.constructor as typeof AbortController;
+globalThis.AbortSignal = nodeAbort.signal.constructor as typeof AbortSignal;
 
 // Vitest setup. Stub WebSocket so components that open the per-tab socket
 // (e.g. ConnectionStatus) don't try a real network connection in jsdom.
