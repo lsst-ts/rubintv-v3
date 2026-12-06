@@ -82,21 +82,27 @@ test("an exposure's images and metadata in one poll fetch the payload once", asy
   unsubscribe();
 });
 
-test("calendarUpdate invalidates the calendar", () => {
+test("calendarUpdate refreshes the calendar and the date it names", () => {
+  // The store sends one when a date appears or is pruned. A pruned date's
+  // grid is still on screen in any tab that had it open, and only a refetch
+  // of its payload clears it.
   const qc = new QueryClient();
   const calls = spyInvalidate(qc);
-  applyLiveMessage(qc, {
-    type: "calendarUpdate",
-    location: "local",
-    camera: "lsstcam",
-    date: "2026-04-10",
-  });
-  const keys = calls.map((c) =>
-    JSON.stringify((c[0] as { queryKey: unknown }).queryKey),
-  );
-  expect(keys).toContain(
+  const msg = { type: "calendarUpdate", location: "local", camera: "lsstcam" };
+  applyLiveMessage(qc, { ...msg, date: "2026-04-10" });
+  expect(
+    calls.map((c) => JSON.stringify((c[0] as { queryKey: unknown }).queryKey)),
+  ).toEqual([
     JSON.stringify(queryKeys.calendar("local", "lsstcam")),
-  );
+    JSON.stringify(queryKeys.datePayload("local", "lsstcam", "2026-04-10")),
+  ]);
+
+  // With no date named there is only the calendar to refresh.
+  calls.length = 0;
+  applyLiveMessage(qc, msg);
+  expect(
+    calls.map((c) => JSON.stringify((c[0] as { queryKey: unknown }).queryKey)),
+  ).toEqual([JSON.stringify(queryKeys.calendar("local", "lsstcam"))]);
 });
 
 test("perDay invalidates the date payload and the calendar", () => {

@@ -56,6 +56,25 @@ describe("sortSeqNums", () => {
     ]);
   });
 
+  it("sorts decimals and negatives by value", () => {
+    // What reading the cells as text with digits in gets wrong: it puts -2
+    // before -10 and 0.3 before 0.25. Seeing and airmass are such columns.
+    const m: Metadata = {
+      "1": { seeing: "-2" },
+      "2": { seeing: "-10" },
+      "3": { seeing: "0.3" },
+      "4": { seeing: "0.25" },
+      "5": { seeing: "12" },
+    };
+    const all = [1, 2, 3, 4, 5];
+    expect(sortSeqNums(all, m, { col: "seeing", dir: "asc" })).toEqual([
+      2, 1, 4, 3, 5,
+    ]);
+    expect(sortSeqNums(all, m, { col: "seeing", dir: "desc" })).toEqual([
+      5, 3, 4, 1, 2,
+    ]);
+  });
+
   it("sorts a string column case-insensitively, blanks last", () => {
     // note: 10→alpha, 11→"", 12→missing, 13→beta. Blanks (11,12) keep their
     // input order, which is 12 before 11.

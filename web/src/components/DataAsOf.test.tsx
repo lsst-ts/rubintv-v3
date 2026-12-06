@@ -130,7 +130,7 @@ test("a disconnected tab keeps the last time it had, though the server polls on"
   expect(screen.getByText(/^as of/).textContent).toContain(frozen);
 
   // Back in touch, it catches up.
-  act(() => liveSockets().at(-1)!.onopen?.());
+  act(() => liveSockets().at(-1)!.open());
   await advance(5000);
   expect(container.textContent).toBe("");
 });

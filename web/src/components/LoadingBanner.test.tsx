@@ -77,6 +77,14 @@ const loc = (
 const pillTitle = async () =>
   (await screen.findByRole("status")).getAttribute("title");
 
+// The status has arrived and the component has drawn from it. "Nothing is
+// shown" says something only after that: before it, nothing is shown
+// whatever the status holds.
+const landed = () =>
+  waitFor(() =>
+    expect(qc.getQueryState(["status"])?.status).toBe("success"),
+  );
+
 test("shows the site-wide pill while history is loading (no camera)", async () => {
   renderWith({ historical_loading: true });
   expect(await pillTitle()).toMatch(/Loading historical data/);
@@ -84,7 +92,7 @@ test("shows the site-wide pill while history is loading (no camera)", async () =
 
 test("renders nothing once history has loaded (no camera)", async () => {
   renderWith({ historical_loading: false });
-  await new Promise((r) => setTimeout(r, 0));
+  await landed();
   expect(screen.queryByRole("status")).toBeNull();
 });
 
@@ -152,7 +160,7 @@ test("clears once the current camera's full sweep completes", async () => {
     { location: "loc", camera: "cam" },
   );
   // …but the camera in view is done, so no pill for it.
-  await new Promise((r) => setTimeout(r, 0));
+  await landed();
   expect(screen.queryByRole("status")).toBeNull();
 });
 
@@ -208,7 +216,7 @@ test("a location's page goes by that location's history, not the site's", async 
     locations: [loc("loc"), loc("other", { historical_loading: true })],
   };
   const done = renderWith(status, { location: "loc" });
-  await new Promise((r) => setTimeout(r, 0));
+  await landed();
   expect(screen.queryByRole("status")).toBeNull();
   done.unmount();
   renderWith(status, { location: "other" });

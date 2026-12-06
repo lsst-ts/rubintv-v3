@@ -32,6 +32,10 @@ const CHANNELS = [
 let monitorSeqs = [9, 5, 7];
 // Monitor seqs whose file is a movie, not an image.
 let movieSeqs: number[] = [];
+// The camera's nights, newest first. The night after the usual one, when a
+// test adds it, has a single monitor frame: seq 1.
+let nights = ["2026-04-10"];
+const NEXT_NIGHT = "2026-04-11";
 function stub() {
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
@@ -39,7 +43,7 @@ function stub() {
     if (url.endsWith("/api/locations")) {
       body = [{ name: "local", title: "Local" }];
     } else if (/\/cameras\/auxtel\/calendar$/.test(url)) {
-      body = { dates: ["2026-04-10"] };
+      body = { dates: nights };
     } else if (/\/cameras\/auxtel$/.test(url)) {
       body = {
         name: "auxtel",
@@ -54,7 +58,7 @@ function stub() {
         per_day: {},
         metadata: {},
         channels: {
-          monitor: [...monitorSeqs],
+          monitor: url.includes(`/dates/${NEXT_NIGHT}`) ? [1] : [...monitorSeqs],
           imexam: [7],
           spec: [7],
           movie: [3, 4],
@@ -77,6 +81,7 @@ function stub() {
 beforeEach(() => {
   monitorSeqs = [9, 5, 7];
   movieSeqs = [];
+  nights = ["2026-04-10"];
   stub();
   localStorage.removeItem("rubintv.channel.metaCollapsed");
 });
@@ -131,6 +136,25 @@ test("at the ends of the night the arrows do nothing, and leave the page be", as
   expect(press("ArrowRight")).toBe(true);
   expect(press("ArrowUp")).toBe(true);
   expect(where(router)).toBe("/local/auxtel/monitor?seq=9&date=2026-04-10");
+});
+
+// A stale bookmark, or an exposure taken away since: the frames around
+// where it would be stay in reach, and neither arrow skips one. Past the
+// night's last frame there is only a way back, to the last; before its
+// first, only a way on.
+test.each([
+  [6, ["Previous (5)", "Next (7)"]],
+  [8, ["Previous (7)", "Next (9)"]],
+  [12, ["Previous (9)"]],
+  [2, ["Next (5)"]],
+])("seq %i, which the night doesn't have, steps to the frames beside it", async (seq, steps) => {
+  renderAt(`/local/auxtel/monitor?seq=${seq}&date=2026-04-10`);
+  await screen.findByRole("link", { name: steps[0] });
+  expect(
+    screen
+      .getAllByRole("link", { name: /^(Previous|Next) \(/ })
+      .map((a) => a.getAttribute("aria-label")),
+  ).toEqual(steps);
 });
 
 test("the arrows stand down under a modal, and with ⌘ held", async () => {
@@ -213,7 +237,7 @@ test("live mode stops calling itself LIVE while the tab is disconnected", async 
     expect(stalled.getAttribute("title")).toMatch(/not following new data/);
     expect(document.title).toContain("· DISCONNECTED ·");
 
-    act(() => liveSockets().at(-1)!.onopen?.());
+    act(() => liveSockets().at(-1)!.open());
     expect(screen.getByText("LIVE")).toBeDefined();
     expect(document.title).toContain("· LIVE ·");
   } finally {
@@ -315,6 +339,30 @@ describe("live mode's hold on the frame in view", () => {
     expect(shown()).toBe("11");
     expect(screen.getByRole("img", { name: "monitor 11" })).toBeDefined();
     expect(screen.getByRole("link", { name: "Previous (9)" })).toBeDefined();
+  });
+
+  test("a new observing day starts afresh, not behind the day before's frame", async () => {
+    // The hold is on one night's frames. Carried into the next night it
+    // would keep yesterday's seq on the page, under today's date: a frame
+    // that isn't there, with yesterday's number and links, until today's
+    // first had loaded behind it.
+    renderAt("/local/auxtel/monitor/current");
+    await screen.findByRole("img", { name: "monitor 9" });
+
+    nights = [NEXT_NIGHT, "2026-04-10"];
+    act(() =>
+      pushLiveMessage({
+        type: "calendarUpdate",
+        location: "local",
+        camera: "auxtel",
+        date: NEXT_NIGHT,
+      }),
+    );
+    const first = await screen.findByRole("img", { name: "monitor 1" });
+    expect(first.getAttribute("src")).toContain(`/${NEXT_NIGHT}/000001/image.png`);
+    expect(shown()).toBe("1");
+    // Shown at once: nothing of the new night was on screen to hold.
+    expect(loading()).toEqual([]);
   });
 
   test("frames that land faster than they load still reach the page, one at a time", async () => {

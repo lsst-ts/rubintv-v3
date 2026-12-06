@@ -285,7 +285,7 @@ test("a live card's tag stops pulsing while the tab is disconnected", async () =
     const perNight = screen.getByRole("link", { name: /movies/ });
     expect(perNight.querySelector(".chv-tag")!.textContent).toBe("day");
 
-    act(() => liveSockets().at(-1)!.onopen?.());
+    act(() => liveSockets().at(-1)!.open());
     expect(tag().textContent).toBe("live");
   } finally {
     vi.useRealTimers();

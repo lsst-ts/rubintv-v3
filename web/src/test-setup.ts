@@ -10,11 +10,19 @@ import { vi } from "vitest";
 // openLiveSockets(), which flips the connection to open so the view's queued
 // subscribe frames flush; the stub records those frames and can push a server
 // frame back through `onmessage`.
+//
+// Like a browser's, a new socket is CONNECTING and takes nothing until it
+// opens. The views subscribe as they mount, before that, so in a browser
+// their subscriptions reach the server only through the replay the tab does
+// on open. A stub that was open from the start took them directly, and that
+// replay could be broken with every test still passing.
 class StubWebSocket {
+  static CONNECTING = 0;
   static OPEN = 1;
+  static CLOSED = 3;
   // Every socket opened during a test, newest last. Cleared between tests.
   static instances: StubWebSocket[] = [];
-  readyState = StubWebSocket.OPEN;
+  readyState = StubWebSocket.CONNECTING;
   onopen: (() => void) | null = null;
   onclose: (() => void) | null = null;
   onmessage: ((ev: { data: string }) => void) | null = null;
@@ -29,6 +37,10 @@ class StubWebSocket {
   }
 
   send(data: string) {
+    // A browser throws here; the app is meant to check first.
+    if (this.readyState !== StubWebSocket.OPEN) {
+      throw new DOMException("the socket is not open", "InvalidStateError");
+    }
     try {
       this.sent.push(JSON.parse(data));
     } catch {
@@ -37,6 +49,16 @@ class StubWebSocket {
   }
   close() {
     this.closed = true;
+    this.readyState = StubWebSocket.CLOSED;
+  }
+  // The server's side of the connection: accepting it, and dropping it.
+  open() {
+    this.readyState = StubWebSocket.OPEN;
+    this.onopen?.();
+  }
+  drop() {
+    this.readyState = StubWebSocket.CLOSED;
+    this.onclose?.();
   }
 }
 
@@ -45,7 +67,7 @@ class StubWebSocket {
 // the default (never-connects) behaviour the rest of the suite relies on is
 // untouched. Call inside act()/waitFor since it triggers a state update.
 export function openLiveSockets(): void {
-  for (const sock of StubWebSocket.instances) sock.onopen?.();
+  for (const sock of StubWebSocket.instances) sock.open();
 }
 
 // Deliver a server frame to every socket (tests run one tab, so this is the
@@ -68,7 +90,7 @@ export function liveSockets(): readonly StubWebSocket[] {
 // network blip would: fire `onclose` on the newest socket (older ones are
 // already dead). Call inside act().
 export function dropLiveSocket(): void {
-  StubWebSocket.instances.at(-1)?.onclose?.();
+  StubWebSocket.instances.at(-1)?.drop();
 }
 
 // Drop the connection and leave it down for `ms`. Past the shell's grace
@@ -88,7 +110,7 @@ export function loseLiveConnection(ms: number): void {
 // loseLiveConnection.
 export function reconnectLive(): void {
   loseLiveConnection(1000);
-  act(() => StubWebSocket.instances.at(-1)?.onopen?.());
+  act(() => StubWebSocket.instances.at(-1)?.open());
 }
 
 // Deliver a raw text frame, unparsed — for frames that aren't JSON at all.

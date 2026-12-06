@@ -8,7 +8,7 @@ import {
   pushRawLiveFrame,
 } from "../test-setup";
 import { BASE } from "./basePath";
-import { DISCONNECT_GRACE_MS, LiveProvider } from "./LiveContext";
+import { DISCONNECT_GRACE_MS, LiveProvider, useLiveTopic } from "./LiveContext";
 import { createQueryClient } from "./queryClient";
 import { SILENCE_LIMIT_MS, useWebSocket } from "./ws";
 
@@ -20,7 +20,7 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 // Open only the newest socket — older ones are dead connections.
-const openNewest = () => act(() => liveSockets().at(-1)!.onopen?.());
+const openNewest = () => act(() => liveSockets().at(-1)!.open());
 const drop = () => act(() => dropLiveSocket());
 const sentOn = (i: number) => liveSockets()[i].sent;
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
@@ -108,8 +108,10 @@ test("retries back off, doubling to a cap, and reset once connected", () => {
   for (let i = 0; i < 6; i++) {
     const before = liveSockets().length;
     drop();
+    // Bounded: nothing can interrupt a loop on fake timers, so a retry that
+    // never came would stall the whole run here, not fail this test.
     let waited = 0;
-    while (liveSockets().length === before) {
+    while (liveSockets().length === before && waited < 60_000) {
       act(() => vi.advanceTimersByTime(250));
       waited += 250;
     }
@@ -183,6 +185,62 @@ test("a reconnect replays each held topic once and asks for a refetch", () => {
   expect(sentOn(1)).toEqual([
     { action: "subscribe", ...sub },
     { action: "subscribe", topic: "detectors" },
+  ]);
+});
+
+test("what is subscribed to while connecting is sent when the socket opens", () => {
+  // A page's views subscribe as they mount, which is before the socket has
+  // opened: nothing can be sent yet, and only the replay on open carries
+  // their subscriptions to the server. Without it a freshly loaded page
+  // gets no live updates at all.
+  const { result } = renderHook(() => useWebSocket());
+  const sub = { topic: "camera", location: "summit", camera: "lsstcam" };
+  let gone = () => {};
+  act(() => {
+    result.current.subscribe(sub);
+    gone = result.current.subscribe({ topic: "detectors" });
+  });
+  // One the view let go of again before the socket opened isn't sent.
+  act(() => gone());
+  expect(sentOn(0)).toEqual([]);
+
+  openNewest();
+  expect(sentOn(0)).toEqual([{ action: "subscribe", ...sub }]);
+});
+
+test("a view's topic follows what it is given and is let go when it leaves", () => {
+  // The server sends a camera's changes to the tabs subscribed to it. A
+  // view that kept its first camera's topic on moving to another would show
+  // the new one and hear only about the old; one that never let go would
+  // go on being sent every camera it had visited.
+  function View({ camera }: { camera: string }) {
+    useLiveTopic({ topic: "camera", location: "summit", camera });
+    return null;
+  }
+  function Tab({ camera }: { camera: string | null }) {
+    return (
+      <QueryClientProvider client={createQueryClient()}>
+        <LiveProvider>{camera && <View camera={camera} />}</LiveProvider>
+      </QueryClientProvider>
+    );
+  }
+  const topic = (camera: string) => ({ topic: "camera", location: "summit", camera });
+  const { rerender } = render(<Tab camera="lsstcam" />);
+  openNewest();
+  expect(sentOn(0)).toEqual([{ action: "subscribe", ...topic("lsstcam") }]);
+
+  rerender(<Tab camera="auxtel" />);
+  expect(sentOn(0).slice(1)).toEqual([
+    { action: "unsubscribe", ...topic("lsstcam") },
+    { action: "subscribe", ...topic("auxtel") },
+  ]);
+  // The same topic again, as every render gives it, changes nothing.
+  rerender(<Tab camera="auxtel" />);
+  expect(sentOn(0)).toHaveLength(3);
+
+  rerender(<Tab camera={null} />);
+  expect(sentOn(0).slice(3)).toEqual([
+    { action: "unsubscribe", ...topic("auxtel") },
   ]);
 });
 

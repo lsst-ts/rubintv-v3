@@ -60,6 +60,17 @@ test("matchRow: number operators incl. between", () => {
   ).toBe(false);
 });
 
+test("matchRow: between takes in both of its bounds", () => {
+  const f = [{ col: "exp", op: "between", value: "25, 40" }];
+  expect(matchRow(0, { exp: "25" }, f)).toBe(true);
+  expect(matchRow(0, { exp: "40" }, f)).toBe(true);
+  expect(matchRow(0, { exp: "40.0" }, f)).toBe(true);
+  expect(matchRow(0, { exp: "24.99" }, f)).toBe(false);
+  expect(matchRow(0, { exp: "40.01" }, f)).toBe(false);
+  // Given the wrong way round, the bounds mean the same range.
+  expect(matchRow(0, { exp: "25" }, [{ ...f[0], value: "40, 25" }])).toBe(true);
+});
+
 test("matchRow: numeric = / != compare by value, not string", () => {
   // Regression: "= 30" must match a cell of "30.0" (string equality missed it).
   const m: Metadata = { "1": { exp: "30.0" }, "2": { exp: "31" } };
