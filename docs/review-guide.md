@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 482 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 489 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -1825,6 +1825,66 @@ in `web/src/lib/links.ts` with the `copy_row_template` lines of
 Not changed here, because the app is right to ask for it: a night
 report's plot must be uploaded with its file extension to be listed.
 
+### 72. Tests that fail when the code is broken
+The same review broke the code on purpose, one change at a time, and
+ran both suites against each break. Coverage was over 99%, and about
+half the breaks passed every test: coverage says a line ran, not that
+anything looked at what it did. Many had since been closed by the
+fixes in groups 55 to 71. These commits close the rest, and each test
+was checked against the break it is for. No behaviour changes except
+in `7b2409a`. Review the backend tests by the list in `7dc6392`'s
+message, then `ws_receive_deadline` and `wait_until` in
+`tests/conftest.py`; for the frontend, the stub socket at the top of
+`web/src/test-setup.ts` and the two new tests after "a reconnect
+replays each held topic" in `web/src/lib/ws.test.tsx`.
+- `7dc6392` Test the backend behaviours a broken build still passed.
+  Fourteen breaks passed everything. The tests now cover: an S3
+  listing longer than one page, and one whose later page fails
+  (`tests/test_poller.py`; the store drops what a listing leaves
+  out); `/ready` answering 503 until the first poll has ended; the
+  admin wildcard (group 32) refused through the app with the setting
+  at its default; flush historical emptying the store; the observing
+  day turning at noon UTC to the second; an escaped `..` segment on
+  the proxy routes; a cache slice written short. A WebSocket read in
+  a test fails after 30 s, where Starlette's test session waits
+  without limit and a server that stopped sending stalled the run.
+  Fixture waits assert on their outcome
+- `2353cbf` Check the committed API contract, and bound the CI test
+  jobs. `openapi.json` and `api-types.ts` are generated and committed,
+  and went stale three times (groups 27, 29 and 33).
+  `tests/test_openapi_contract.py` compares the first with the app,
+  and a CI step regenerates the second and fails on a difference.
+  Both test jobs get a 15 minute limit
+- `7b2409a` Turn away protocol-relative links in a night report's
+  text. The page's own check (group 33 has the server's) took any URL
+  beginning with a slash for a path on this site, which let
+  `//host/path` through. The test now tries `data:`, `vbscript:` and
+  a capitalised `JavaScript:` as well
+- `84004fb` Test the frontend behaviours a broken build still passed.
+  The test socket was open from the moment it was made; a browser's is
+  connecting until the server accepts it, and a page's subscriptions
+  reach the server only through the replay on open. The
+  stub now starts connecting, and removing that replay fails 45 tests
+  where it failed none. New tests cover a view's topic following its
+  camera, a pruned date's grid, a seq the night doesn't have, a
+  recovered image outliving its frame (group 48), the sort carried to
+  another night, and a new observing day in live mode (group 64).
+  Tests that asserted nothing was shown before the reply had arrived
+  now wait for it
+- `f4ef79b` Run the frontend tests on Chile's clock. On UTC, code that
+  reads the local date where it meant UTC's is right, so CI could not
+  see that slip in the observing-day arithmetic. `vite.config.ts` sets
+  `TZ=America/Santiago` for a test run unless `TZ` is set, and a test
+  fails if the run is on UTC after all
+- `5752e51` Build and test the frontend on Node 26 (CI and the image's
+  frontend stage, groups 26 and 27; the runtime image keeps Node 24
+  for the DDV build, group 24). Node 22 leaves support in April 2027.
+  The bundle is byte for byte the same from 22, 24 and 26. Two fixes
+  in `web/src/test-setup.ts` let the tests run there: jsdom's storage
+  in place of Node 25's own `localStorage` global, and Node's
+  `AbortController` in place of jsdom's, which Node 24's `Request`
+  refuses
+
 ---
 
 ## Notes for the reviewer
@@ -1839,5 +1899,5 @@ report's plot must be uploaded with its file extension to be listed.
 - The API artifacts (`openapi.json`, `web/src/lib/api-types.ts`) are
   generated. Regen recipe: export `create_app().openapi()` with
   `RUBINTV_PATH_PREFIX=""`, pin `info.version` to `3.0.0`, then
-  `npm run gen:api` in `web/`. They are verified in sync at the branch
-  tip.
+  `npm run gen:api` in `web/`. A backend test and a CI step now fail
+  when either is out of step with the app (group 72).
