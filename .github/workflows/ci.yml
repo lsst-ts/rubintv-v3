@@ -12,6 +12,9 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    # A test that waits for ever is stopped here, not after GitHub's six
+    # hours. The job takes about three minutes.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -61,6 +64,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
@@ -76,6 +80,11 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
+      # The types are generated from openapi.json, which the backend's tests
+      # check against the app (tests/test_openapi_contract.py). Generated
+      # again here, they must come out as committed.
+      - name: API types match openapi.json
+        run: npm run gen:api && git diff --exit-code -- src/lib/api-types.ts
       # The coverage gate lives here only, set just under the suite's levels
       # when added (statements/lines 99.7%, functions 98.3%, branches 96.1%
       # here and 95.0% on deploy, which carries the guide).
