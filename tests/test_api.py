@@ -45,10 +45,17 @@ from botocore.exceptions import (
 from fastapi.testclient import TestClient
 from lsst.ts.rubintv.app import create_app
 from lsst.ts.rubintv.config.settings import Settings
+from lsst.ts.rubintv.data.source import S3Poller, ScanResult
 from lsst.ts.rubintv.s3.threads import ProxyThreads
 from moto import mock_aws
 
-from tests.conftest import TEST_BUCKET, PrefixedTestClient
+from tests.conftest import (
+    CONFIG_PATH,
+    TEST_BUCKET,
+    TEST_SITE,
+    PrefixedTestClient,
+    wait_until,
+)
 
 DATE = "2026-04-10"
 
@@ -93,12 +100,20 @@ def seeded_client(settings: Settings) -> Iterator[TestClient]:
         )
         app = create_app(settings)
         with PrefixedTestClient(app) as client:
-            for _ in range(60):
-                cal = client.get("/api/locations/test/cameras/lsstcam/calendar").json()
-                if cal["dates"]:
-                    break
-                time.sleep(0.05)
+            calendar = "/api/locations/test/cameras/lsstcam/calendar"
+            seeded = wait_until(lambda: bool(client.get(calendar).json()["dates"]))
+            assert seeded, "the seeded date never reached the calendar"
             yield client
+
+
+def sweep_done(client: TestClient) -> None:
+    """Wait out the startup sweep, so that what a test seeds afterwards can
+    only reach the store the way the test means it to, not by a background
+    scan that happened to be passing."""
+    state = client.app.state.app_state  # type: ignore[attr-defined]
+    assert wait_until(
+        lambda: bool(state.camera_status()[("test", "lsstcam")].full_complete)
+    ), "the startup sweep never finished"
 
 
 def test_list_locations(seeded_client: TestClient) -> None:
@@ -283,6 +298,37 @@ def test_admin_gate_ignores_x_auth_user(seeded_client: TestClient) -> None:
     assert resp.status_code == 403
 
 
+def test_admin_wildcard_is_off_unless_the_setting_turns_it_on(
+    s3_bucket: None,
+) -> None:
+    # The test site's admin_for holds "*" and one name. Every other test
+    # here runs with the wildcard allowed (the ``settings`` fixture); this
+    # one leaves the setting at its default, as a deployment that doesn't
+    # set the variable has it, and goes through the app: a pod started with
+    # the wrong site must not make every signed-in user an admin.
+    settings = Settings(
+        site=TEST_SITE,
+        models_path=CONFIG_PATH,
+        cache_dir=None,
+        redis_url=None,
+        poll_interval_seconds=0.05,
+    )
+    anyone = {"X-Auth-Request-User": "someone"}
+    named = {"X-Auth-Request-User": "testadmin"}
+    with PrefixedTestClient(create_app(settings)) as client:
+        status = client.get("/api/admin/status", headers=anyone).json()
+        assert status["is_admin"] is False
+        for action in ("flush-redis", "reset-head-node", "flush-historical"):
+            resp = client.post(f"/api/admin/{action}", headers=anyone)
+            assert resp.status_code == 403, action
+        # The admin the site names is still one: past the gate, and stopped
+        # only by there being no Redis.
+        status = client.get("/api/admin/status", headers=named).json()
+        assert status["is_admin"] is True
+        resp = client.post("/api/admin/flush-redis", headers=named)
+        assert resp.status_code == 503
+
+
 def test_admin_control_set_503_without_redis(seeded_client: TestClient) -> None:
     # Authed (test site admin_for is "*"), permitted key, but no Redis -> 503.
     resp = seeded_client.post(
@@ -379,27 +425,45 @@ def test_restart_workers_503_without_redis(seeded_client: TestClient) -> None:
     assert resp.status_code == 503
 
 
-def test_admin_flush_historical_succeeds(seeded_client: TestClient) -> None:
-    # Precondition: the seeded date is in the calendar.
-    cal = seeded_client.get("/api/locations/test/cameras/lsstcam/calendar").json()
-    assert DATE in cal["dates"]
+def test_admin_flush_historical_empties_the_store_and_lists_again(
+    seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def dates() -> list[str]:
+        url = "/api/locations/test/cameras/lsstcam/calendar"
+        return seeded_client.get(url).json()["dates"]  # type: ignore[no-any-return]
 
-    resp = seeded_client.post(
-        "/api/admin/flush-historical", headers={"X-Auth-Request-User": "tester"}
-    )
-    assert resp.status_code == 200
-    assert resp.json()["ok"] is True
+    assert dates() == [DATE]
 
-    # The flush also resets the poller's diff state, so the triggered rescan
-    # re-emits the unchanged keys and the store rebuilds from S3. Without the
-    # reset the rescan diffs against retained listings and the calendar would
-    # stay empty until restart (the bug this guards against).
-    for _ in range(100):
-        cal = seeded_client.get("/api/locations/test/cameras/lsstcam/calendar").json()
-        if DATE in cal["dates"]:
-            break
-        time.sleep(0.05)
-    assert DATE in cal["dates"]
+    # Every listing from here on is held, so what the flush left behind is
+    # seen before the rescan it starts can put anything back. Without that
+    # the date is there before and after whether or not anything was
+    # cleared.
+    release = threading.Event()
+    scan, list_dates = S3Poller.scan, S3Poller.list_dates
+
+    def held_scan(self: S3Poller, location: str, prefix: str) -> ScanResult:
+        release.wait(60)
+        return scan(self, location, prefix)
+
+    def held_dates(self: S3Poller, location: str, camera: str) -> set[str]:
+        release.wait(60)
+        return list_dates(self, location, camera)
+
+    monkeypatch.setattr(S3Poller, "scan", held_scan)
+    monkeypatch.setattr(S3Poller, "list_dates", held_dates)
+    try:
+        resp = seeded_client.post(
+            "/api/admin/flush-historical", headers={"X-Auth-Request-User": "tester"}
+        )
+        assert resp.status_code == 200
+        assert resp.json()["ok"] is True
+        assert dates() == []
+    finally:
+        release.set()
+
+    # The rescan the flush started lists the bucket again and refills the
+    # store.
+    assert wait_until(lambda: dates() == [DATE])
 
 
 def test_calendar(seeded_client: TestClient) -> None:
@@ -435,13 +499,9 @@ def test_date_payload(seeded_client: TestClient) -> None:
 
 
 def test_date_payload_backfills_unindexed_date(seeded_client: TestClient) -> None:
-    state = seeded_client.app.state.app_state  # type: ignore[attr-defined]
-    # Wait out the startup sweep so the key seeded below can only reach the
-    # store via the on-demand backfill, not a racing background scan.
-    for _ in range(60):
-        if state.camera_status()[("test", "lsstcam")].full_complete:
-            break
-        time.sleep(0.05)
+    # The key seeded below can then only reach the store via the on-demand
+    # backfill.
+    sweep_done(seeded_client)
     other = "2026-02-02"
     boto3.client("s3", region_name="us-east-1").put_object(
         Bucket=TEST_BUCKET,
@@ -765,13 +825,9 @@ def test_night_report(seeded_client: TestClient) -> None:
 
 
 def test_night_report_backfills_unindexed_date(seeded_client: TestClient) -> None:
-    state = seeded_client.app.state.app_state  # type: ignore[attr-defined]
-    # Wait out the startup sweep so the report seeded below can only reach the
-    # store via the on-demand backfill, not a racing background scan.
-    for _ in range(60):
-        if state.camera_status()[("test", "lsstcam")].full_complete:
-            break
-        time.sleep(0.05)
+    # The report seeded below can then only reach the store via the
+    # on-demand backfill.
+    sweep_done(seeded_client)
     # A deep-linked historical date, with an old-format (object) report, that
     # the sweep never indexed. The night-report handler must backfill it.
     other = "2025-08-23"
@@ -1204,6 +1260,27 @@ def test_night_report_plot_rejects_unsafe_segment(seeded_client: TestClient) -> 
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize("dots", ["%2E%2E", "%2e%2e"])
+def test_proxy_rejects_a_parent_directory_segment(
+    seeded_client: TestClient, dots: str
+) -> None:
+    # ".." is made of characters real keys use, so the allow-list alone lets
+    # it through, and written with escapes it reaches the handler as a
+    # segment where a bare "../" is resolved away before routing. It would
+    # put another prefix's object behind this one's URL.
+    base = "/api/locations/test/cameras/lsstcam"
+    for path, field in (
+        (f"channels/{dots}/{DATE}/000001/a.png", "channel"),
+        (f"channels/witness_detector/{DATE}/{dots}/a.png", "seq"),
+        (f"channels/witness_detector/{DATE}/000001/{dots}", "filename"),
+        (f"nightly-summary/{DATE}/plot/{dots}/x.png", "group"),
+        (f"nightly-summary/{DATE}/plot/Coverage/{dots}", "filename"),
+    ):
+        resp = seeded_client.get(f"{base}/{path}")
+        assert resp.status_code == 422, path
+        assert resp.json()["detail"] == f"invalid {field}: '..'"
+
+
 def test_proxy_no_extension_resolves_by_listing(
     seeded_client: TestClient,
 ) -> None:
@@ -1220,6 +1297,27 @@ def test_proxy_no_extension_resolves_by_listing(
         resp.headers["Content-Disposition"]
         == f'inline; filename="lsstcam_witness_detector_{DATE}_000001.png"'
     )
+
+
+def test_proxy_listing_stays_inside_the_seq_it_was_asked_for(
+    seeded_client: TestClient,
+) -> None:
+    # The listing is of the seq's own directory, slash and all. Without the
+    # slash seq 7 would also find what is under 70, 700 and so on, and one
+    # frame would be served as another.
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.put_object(
+        Bucket=TEST_BUCKET,
+        Key=f"lsstcam/{DATE}/witness_detector/0000070/frame.png",
+        Body=b"seq seventy",
+    )
+    base = f"/api/locations/test/cameras/lsstcam/channels/witness_detector/{DATE}"
+    # With an extension (the conventional key is tried first) and without.
+    for filename in ("a.png", "download"):
+        assert seeded_client.get(f"{base}/000007/{filename}").status_code == 404
+        resp = seeded_client.get(f"{base}/0000070/{filename}")
+        assert resp.status_code == 200
+        assert resp.content == b"seq seventy"
 
 
 def test_proxy_404_when_listed_key_vanishes(
@@ -1588,11 +1686,7 @@ def test_night_report_skips_text_it_cannot_read(seeded_client: TestClient) -> No
     # Tonight's report is rewritten through the night, so one text object can
     # hold partial JSON when fetched: that section is skipped, the rest of
     # the report (other text, the plots) still comes back.
-    state = seeded_client.app.state.app_state  # type: ignore[attr-defined]
-    for _ in range(60):
-        if state.camera_status()[("test", "lsstcam")].full_complete:
-            break
-        time.sleep(0.05)
+    sweep_done(seeded_client)
     other = "2025-08-24"
     s3 = boto3.client("s3", region_name="us-east-1")
     base = f"lsstcam/{other}/night_report"

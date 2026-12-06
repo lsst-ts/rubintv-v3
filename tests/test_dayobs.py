@@ -44,6 +44,19 @@ def test_exactly_noon_utc_rolls_over() -> None:
     assert get_current_day_obs(now) == "2026-04-10"
 
 
+def test_the_second_before_noon_utc_is_still_the_previous_day() -> None:
+    # The boundary itself: one hour either side of it says nothing about
+    # where the day turns.
+    now = datetime(2026, 4, 10, 11, 59, 59, tzinfo=UTC)
+    assert get_current_day_obs(now) == "2026-04-09"
+    assert recent_day_obs(2, now) == ["2026-04-09", "2026-04-08"]
+
+
+def test_recent_day_obs_turns_at_noon_utc() -> None:
+    now = datetime(2026, 4, 10, 12, 0, tzinfo=UTC)
+    assert recent_day_obs(2, now) == ["2026-04-10", "2026-04-09"]
+
+
 def test_recent_day_obs_newest_first() -> None:
     now = datetime(2026, 4, 10, 18, 0, tzinfo=UTC)  # day_obs == 2026-04-10
     assert recent_day_obs(3, now) == ["2026-04-10", "2026-04-09", "2026-04-08"]

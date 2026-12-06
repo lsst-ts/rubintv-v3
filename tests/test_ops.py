@@ -29,7 +29,6 @@ import os
 import re
 import shutil
 import threading
-import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -68,7 +67,13 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message
 
-from tests.conftest import CONFIG_PATH, TEST_BUCKET, TEST_PREFIX, PrefixedTestClient
+from tests.conftest import (
+    CONFIG_PATH,
+    TEST_BUCKET,
+    TEST_PREFIX,
+    PrefixedTestClient,
+    wait_until,
+)
 
 
 @contextmanager
@@ -92,17 +97,6 @@ def run_app(
             yield client
 
 
-def wait_until(predicate: Callable[[], bool], timeout: float = 30.0) -> bool:
-    """Poll ``predicate`` until it holds. The budget is generous on purpose:
-    it bounds a hung test, it is not a timing assertion."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.05)
-    return predicate()
-
-
 def historical_idle(client: TestClient) -> bool:
     """Whether the first full sweep (and its metadata preload) is done."""
     body = client.get("/api/health/status").json()
@@ -122,8 +116,14 @@ def test_root_redirects_into_the_prefix() -> None:
 def test_status_endpoint_reports_loading() -> None:
     with run_app() as client:
         body = client.get("/api/health/status").json()
-        assert "ready" in body
-        assert "historical_loading" in body
+        # Both are true or false from the start, and settle once the first
+        # poll and the first sweep are over.
+        assert isinstance(body["ready"], bool)
+        assert isinstance(body["historical_loading"], bool)
+        assert wait_until(lambda: historical_idle(client))
+        body = client.get("/api/health/status").json()
+        assert body["ready"] is True
+        assert body["historical_loading"] is False
         # S3 connectivity is reported and healthy (fast) on a
         # freshly-polled app.
         assert body["s3_healthy"] is True

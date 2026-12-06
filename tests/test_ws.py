@@ -43,6 +43,7 @@ from lsst.ts.rubintv.ws.manager import Connection, ConnectionManager
 from lsst.ts.rubintv.ws.protocol import ServerMessage, SubscribeRequest
 from moto import mock_aws
 
+from tests import conftest
 from tests.conftest import TEST_BUCKET, PrefixedTestClient
 
 DATE = "2026-04-10"
@@ -196,6 +197,24 @@ def test_ws_subscribe_gets_snapshot(ws_client) -> None:  # type: ignore[no-untyp
         msg = ws.receive_json()
         assert msg["type"] == "channelData"
         assert msg["camera"] == "lsstcam"
+
+
+def test_a_read_that_gets_nothing_fails_the_test(
+    ws_client: tuple[TestClient, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nothing was asked for, so nothing is sent. Left to Starlette the read
+    # would wait for ever and the run would stall here; conftest's
+    # ``ws_receive_deadline`` ends it as a failure instead.
+    monkeypatch.setattr(conftest, "WS_RECEIVE_SECONDS", 0.05)
+    client, _ = ws_client
+    with client.websocket_connect("/ws") as ws:
+        if not hasattr(ws, "_send_rx"):  # pragma: no cover
+            pytest.skip("this Starlette's test session can't be given a deadline")
+        with pytest.raises(AssertionError, match="nothing arrived on the WebSocket"):
+            ws.receive_json()
+        # The connection is still good afterwards.
+        ws.send_json({"action": "subscribe", **CAMERA_SUB})
+        assert ws.receive_json()["type"] == "channelData"
 
 
 def test_ws_detectors_snapshot_and_delta(ws_client) -> None:  # type: ignore[no-untyped-def]

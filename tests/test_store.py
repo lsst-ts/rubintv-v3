@@ -378,18 +378,33 @@ async def test_non_conforming_keys_are_ignored() -> None:
 
 
 async def test_apply_yields_during_large_batches() -> None:
-    # Batches beyond _YIELD_EVERY hit the cooperative sleep; everything still
+    # A busy night's listing is thousands of events. Applied in one go they
+    # would hold the loop, and every request in flight, until the last; the
+    # loop is given a turn every _YIELD_EVERY events, and everything still
     # lands in the index.
     store = EventStore()
-    await store.apply(
-        [
-            created(f"lsstcam/2026-04-10/c/{n:06d}/a.png")
-            for n in range(1, EventStore._YIELD_EVERY + 2)  # noqa: SLF001
-        ]
-    )
+    turns = 0
+
+    async def something_else() -> None:
+        nonlocal turns
+        while True:
+            turns += 1
+            await asyncio.sleep(0)
+
+    other = asyncio.create_task(something_else())
+    try:
+        await store.apply(
+            [
+                created(f"lsstcam/2026-04-10/c/{n:06d}/a.png")
+                for n in range(1, 3 * EventStore._YIELD_EVERY + 2)  # noqa: SLF001
+            ]
+        )
+        assert turns >= 3
+    finally:
+        other.cancel()
     idx = store.date_index("local", "lsstcam", "2026-04-10")
     assert idx is not None
-    assert len(idx.channels["c"]) == EventStore._YIELD_EVERY + 1  # noqa: SLF001
+    assert len(idx.channels["c"]) == 3 * EventStore._YIELD_EVERY + 1  # noqa: SLF001
 
 
 async def test_reconcile_removes_a_vanished_per_day_artifact() -> None:
@@ -511,6 +526,11 @@ async def test_bus_drops_changes_for_slow_subscriber(
         bus.publish(StoreChange("perDay", "lsstcam", "2026-04-10"))  # dropped
         change = await stream.__anext__()
         assert change.type == "channelData"
+        # What comes next is the change published after there was room
+        # again, not the one that found the queue full.
+        bus.publish(StoreChange("nightReport", "lsstcam", "2026-04-10"))
+        change = await stream.__anext__()
+        assert change.type == "nightReport"
     assert bus.subscriber_count == 0
 
 

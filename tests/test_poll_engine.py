@@ -496,6 +496,33 @@ async def test_scan_date_error_reports_zero_events() -> None:
     assert await engine.scan_date("loc", "cam", "2026-01-05") == 0
 
 
+async def test_scan_date_asks_again_after_a_listing_that_failed() -> None:
+    # A date that listed empty is remembered, so a page asking for it over
+    # and over costs one listing. A listing that failed says nothing about
+    # the date: remembered as empty, a night that is there would stay hidden
+    # until the daily sweep, with nothing more ever asked of the bucket.
+    class FailsOnce(FakePoller):
+        def scan(self, location: str, prefix: str) -> ScanResult:
+            if not self.scanned:
+                self.scanned.append((location, prefix))
+                raise RuntimeError("boom")
+            return super().scan(location, prefix)
+
+    store = EventStore()
+    poller = FailsOnce()
+    engine = PollEngine(
+        _models(),
+        store,
+        poller,  # type: ignore[arg-type]
+        recent_window_days=0,
+    )
+    assert await engine.scan_date("loc", "cam", "2026-01-05") == 0
+    assert store.calendar("loc", "cam") == []
+    assert await engine.scan_date("loc", "cam", "2026-01-05") == 1
+    assert poller.scanned == [("loc", "cam/2026-01-05/")] * 2
+    assert store.calendar("loc", "cam") == ["2026-01-05"]
+
+
 async def test_trigger_rescan_wakes_long_sleep() -> None:
     engine, _ = _engine(window=1)
     # A long sleep that would normally block; triggering a rescan must wake it
@@ -576,6 +603,26 @@ async def test_s3_healthy_recovers_after_good_cycle() -> None:
     engine._ready_fired = False
     await _run_one_current_cycle(engine)
     assert engine.s3_healthy is True
+
+
+async def test_a_listing_that_fails_takes_nothing_out_of_the_store() -> None:
+    # The store drops what a listing doesn't name. A listing that failed
+    # names nothing, and must not be taken for one that found the day empty:
+    # tonight's frames would leave every page for as long as S3 was down.
+    poller = FlakyPoller()
+    store = EventStore()
+    engine = PollEngine(_models(), store, poller, recent_window_days=1)  # type: ignore[arg-type]
+    await _run_one_current_cycle(engine)
+    day = get_current_day_obs()
+    assert store.calendar("loc", "cam") == [day]
+
+    poller.fail = True
+    engine._stop.clear()
+    await _run_one_current_cycle(engine)
+    assert engine.s3_healthy is False
+    assert store.calendar("loc", "cam") == [day]
+    index = store.date_index("loc", "cam", day)
+    assert index is not None and index.channels == {"c": {1}}
 
 
 class SlowPoller(FakePoller):

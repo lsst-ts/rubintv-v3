@@ -47,11 +47,11 @@ def _location(client: TestClient, path: str) -> str:
 def test_admin_is_not_a_redirect(client: TestClient) -> None:
     # /admin must NOT be a legacy redirect: the old and new URLs are
     # identical, so a redirect would loop (ERR_TOO_MANY_REDIRECTS). It is
-    # served by the SPA catch-all instead — so the response is anything but a
-    # self-redirect 301.
+    # served by the SPA catch-all instead: the page where the SPA is built,
+    # and a 404 where it isn't (as in most test runs).
     resp = client.get("/admin", follow_redirects=False)
-    if resp.status_code == 301:
-        assert resp.headers.get("location") != f"{TEST_PREFIX}/admin"
+    assert resp.status_code in (200, 404)
+    assert "location" not in resp.headers
 
 
 def test_slac_aliases_to_usdf(client: TestClient) -> None:
