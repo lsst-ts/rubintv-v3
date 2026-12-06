@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createQueryClient } from "../lib/queryClient";
@@ -69,9 +69,17 @@ const loc = (
   ...over,
 });
 
+// The status has arrived and the component has drawn from it. "Nothing is
+// shown" says something only after that: before it, nothing is shown
+// whatever the status holds.
+const landed = () =>
+  waitFor(() =>
+    expect(qc.getQueryState(["status"])?.status).toBe("success"),
+  );
+
 test("renders nothing while S3 is healthy", async () => {
   renderWith({ s3_healthy: true });
-  await new Promise((r) => setTimeout(r, 0));
+  await landed();
   expect(screen.queryByText(/S3 unreachable/)).toBeNull();
 });
 

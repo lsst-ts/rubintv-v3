@@ -455,15 +455,28 @@ test("hides a location's last-poll line before its first cycle completes", async
   renderWith([cam({})], {
     locations: [poll({ s3_last_cycle_seconds: 0, last_poll_age_seconds: null })],
   });
-  await screen.findByText(/Scan status/);
+  // The camera's row is drawn from the status, so the status has arrived:
+  // the heading is there before it, when there is no line whatever it holds.
+  await cameraRows();
   expect(screen.queryByText(/Last poll:/)).toBeNull();
+});
+
+test("a poll that has finished but took no time to speak of gives no duration", async () => {
+  // Zero is what the server reports before any cycle has been timed.
+  renderWith([cam({})], {
+    locations: [poll({ s3_last_cycle_seconds: 0, last_poll_age_seconds: 2 })],
+  });
+  const line = await screen.findByText(/Last poll:/);
+  expect(line.textContent).toMatch(/^Last poll: \d\d:\d\d:\d\d UTC$/);
 });
 
 test("a server that reports no locations gets no last-poll line", async () => {
   // A tab left open across a deploy can be asking a server older than it,
   // which has one time for them all and no card to put it on.
   renderWith([cam({})], { locations: undefined, last_poll_age_seconds: 2 });
-  await screen.findByText(/Scan status/);
+  // The camera's row is drawn from the status, so the status has arrived:
+  // the heading is there before it, when there is no line whatever it holds.
+  await cameraRows();
   expect(screen.queryByText(/Last poll:/)).toBeNull();
 });
 

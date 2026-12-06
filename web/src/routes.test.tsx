@@ -2097,7 +2097,9 @@ test("a valid camera deep link never renders the 404 while config loads", async 
     resolveLocations(null);
     await pending;
   });
-  await waitFor(() => expect(screen.queryByText("404")).toBeNull());
+  // And none once it has answered and the page is up.
+  await screen.findByText("No dates with data for this camera yet.");
+  expect(screen.queryByText("404")).toBeNull();
 });
 
 // A transient failure of the config fetch is not evidence the URL is wrong;
@@ -2118,8 +2120,14 @@ test("a failed locations fetch does not 404 a real page", async () => {
   }) as unknown as typeof fetch;
 
   renderAt("/local/auxtel");
-  await waitFor(() => expect(screen.queryByText("404")).toBeNull());
-});
+  // The page itself, which is shown only once the guard has made up its
+  // mind: after the fetch has failed and its one retry (a second later) has
+  // too. Looking for no 404 before then finds none whatever the guard does.
+  await screen.findByText("No dates with data for this camera yet.", undefined, {
+    timeout: 10_000,
+  });
+  expect(screen.queryByText("404")).toBeNull();
+}, 15_000);
 
 test("a metadata change asks the server for the difference from the held version", async () => {
   // The page loads the document and its version over REST; when the server

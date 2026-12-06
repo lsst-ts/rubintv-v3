@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { createQueryClient } from "../lib/queryClient";
 import { DISCONNECT_GRACE_MS, LiveProvider } from "../lib/LiveContext";
 import {
@@ -161,6 +161,29 @@ test("clicking a column label sorts by it, then reverses", async () => {
   fireEvent.click(exposure); // descending: 30 (seq 10) first
   await waitFor(() => expect(seqOrder()).toEqual(["10", "11"]));
   fireEvent.click(exposure); // ascending
+  await waitFor(() => expect(seqOrder()).toEqual(["11", "10"]));
+});
+
+test("another night starts from the default order, not the last night's sort", async () => {
+  // A sort is for the night it was made on: the column it names may not
+  // exist on the next, and a table opened on a new night reads newest first.
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <LiveProvider>
+        <MemoryRouter initialEntries={[`/local/auxtel?date=${TODAY}`]}>
+          <Link to="/local/auxtel?date=2026-04-10">the night before</Link>
+          <Routes>
+            <Route path="/:location/:camera" element={<CameraTable />} />
+          </Routes>
+        </MemoryRouter>
+      </LiveProvider>
+    </QueryClientProvider>,
+  );
+  await screen.findByText("10");
+  fireEvent.click(screen.getByRole("button", { name: /^Exposure/ }));
+  await waitFor(() => expect(seqOrder()).toEqual(["10", "11"]));
+
+  fireEvent.click(screen.getByRole("link", { name: "the night before" }));
   await waitFor(() => expect(seqOrder()).toEqual(["11", "10"]));
 });
 
@@ -324,7 +347,7 @@ test("a date that can't be fetched gives the server as the reason, not an empty 
     // The server returns: the retry connects, and fetches the date again.
     restore();
     act(() => vi.advanceTimersByTime(500));
-    act(() => liveSockets().at(-1)!.onopen?.());
+    act(() => liveSockets().at(-1)!.open());
     expect(await screen.findByText("10")).toBeDefined();
     expect(screen.queryByRole("alert")).toBeNull();
   } finally {
@@ -377,7 +400,7 @@ test("a disconnected tab is flagged by a warning triangle beside the clock", asy
     // On the toolbar's line, just ahead of the UTC clock.
     expect(mark()!.parentElement!.className).toBe("cam-toolbar");
     expect(mark()!.nextElementSibling!.textContent).toMatch(/^UTC/);
-    act(() => liveSockets().at(-1)!.onopen?.());
+    act(() => liveSockets().at(-1)!.open());
     expect(mark()).toBeNull();
     shell.unmount();
 

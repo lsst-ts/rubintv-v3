@@ -170,7 +170,7 @@ test("a tab whose connection is down says so, and stops calling the day live", a
     expect(chip.getAttribute("title")).toMatch(/not updating/);
 
     // The retry that gets through clears both.
-    act(() => liveSockets().at(-1)!.onopen?.());
+    act(() => liveSockets().at(-1)!.open());
     expect(screen.queryByText("Disconnected")).toBeNull();
     expect(chip.className).toContain("is-live-day");
   } finally {
@@ -225,7 +225,7 @@ test("a headerless embed has no topbar, so a warning triangle stands for its not
       /^Disconnected: this view has lost its live connection/,
     );
     expect(embed.container.querySelector(".topbar")).toBeNull();
-    act(() => liveSockets().at(-1)!.onopen?.());
+    act(() => liveSockets().at(-1)!.open());
     expect(mark(embed.container)).toBeNull();
     embed.unmount();
 

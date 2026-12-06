@@ -130,6 +130,27 @@ test("a retry that gets no bytes at all fails as a plain <img> would", async () 
   expect(img.getAttribute("src")).toBe("/api/x.png");
 });
 
+test("a recovered copy is shown only for the frame it is a copy of", async () => {
+  // The viewer keeps the one <img> and gives it the next frame's URL. What
+  // was recovered for the frame before must go with it, or that frame's
+  // (partial) picture would sit under the next one's label and links.
+  stubFetch({ ok: true, body: body([1, 2, 3], false) });
+  const frame = (src: string) => (
+    <MediaInterruptionProvider value={vi.fn()}>
+      <ProxiedImg src={src} alt="frame" />
+    </MediaInterruptionProvider>
+  );
+  const { rerender } = render(frame("/api/000250.png"));
+  const img = screen.getByRole("img", { name: "frame" });
+  fireEvent.error(img);
+  await waitFor(() => expect(img.getAttribute("src")).toMatch(/^blob:/));
+
+  rerender(frame("/api/000251.png"));
+  expect(screen.getByRole("img", { name: "frame" }).getAttribute("src")).toBe(
+    "/api/000251.png",
+  );
+});
+
 test("a second failure while recovering doesn't start another fetch", async () => {
   const fetchMock = stubFetch({ ok: true, body: body([1, 2, 3], true) });
   const { img } = renderImg();
