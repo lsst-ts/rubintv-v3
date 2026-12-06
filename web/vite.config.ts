@@ -14,7 +14,13 @@ const BACKEND_PORT = process.env.RUBINTV_BACKEND_PORT ?? "8000";
 // index.html, so it serves at the default prefix, which also feeds
 // import.meta.env.BASE_URL (the fallback in src/lib/basePath.ts).
 const DEV_BASE = "/rubintv/";
-export default defineConfig(({ command }) => ({
+// The tests run on the observers' clocks unless TZ says otherwise. CI, and a
+// laptop in Britain for half the year, are on UTC, where code that reads the
+// local hour or date by mistake gets the right answer; in Chile it is wrong
+// for part of every day. Set before the test workers start, so they take it.
+const TEST_TZ = "America/Santiago";
+
+const config = (command: "build" | "serve") => ({
   base: command === "build" ? "./" : DEV_BASE,
   plugins: [react()],
   server: {
@@ -74,4 +80,9 @@ export default defineConfig(({ command }) => ({
       ],
     },
   },
-}));
+});
+
+export default defineConfig(({ command, mode }) => {
+  if (mode === "test") process.env.TZ ??= TEST_TZ;
+  return config(command);
+});
