@@ -29,7 +29,10 @@ function slug(s: string): string {
 // dangerous. Returns a safe href, or undefined to render the link disabled.
 function safeHref(url: string): string | undefined {
   const u = url.trim();
-  if (/^https?:\/\//i.test(u) || u.startsWith("/")) return url;
+  if (/^https?:\/\//i.test(u)) return url;
+  // "//host/path" starts with a slash and names another site; the server
+  // turns it away for the same reason.
+  if (u.startsWith("/") && !u.startsWith("//")) return url;
   return undefined;
 }
 
