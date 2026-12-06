@@ -1,6 +1,14 @@
 import { describe, expect, test } from "vitest";
 import { currentDayObs, staleTimeForDate } from "./queryClient";
 
+// The tests below are only a check off UTC: on it, a day read from the
+// local clock by mistake is the right one. vite.config.ts puts the run in
+// Chile unless TZ names another zone; this fails if that stops taking
+// effect, or if the run is put back on UTC.
+test("the tests run off UTC, where a slip into local time shows", () => {
+  expect(new Date("2026-01-15T12:00:00Z").getTimezoneOffset()).not.toBe(0);
+});
+
 // The observing day rolls at noon UTC (mirrors the server's
 // rubintv/data/dayobs.py). These pin the boundary so the client and server
 // can't drift.
