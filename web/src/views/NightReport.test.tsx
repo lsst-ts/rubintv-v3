@@ -31,6 +31,12 @@ const REPORT = {
         { text: "Logbook", url: "https://example.org/log" },
         { text: "Local page", url: "/rubintv/summit" },
         { text: "Sneaky", url: "javascript:alert(1)" },
+        { text: "Capitals", url: "JavaScript:alert(1)" },
+        { text: "Padded", url: "  javascript:alert(1)" },
+        { text: "Data", url: "data:text/html,<script>alert(1)</script>" },
+        { text: "Vbscript", url: "vbscript:msgbox(1)" },
+        { text: "Elsewhere", url: "//elsewhere.example/x" },
+        { text: "Bare", url: "elsewhere.example/x" },
       ],
     },
     { type: "keyvalues", title: "Night log", content: { seeing: "0.7" } },
@@ -92,8 +98,21 @@ test("links open in a new tab, and a script URL is rendered inert", async () => 
   expect(link("Logbook").getAttribute("target")).toBe("_blank");
   expect(link("Local page").getAttribute("href")).toBe("/rubintv/summit");
   // Operator-authored text: a javascript: URL must not become a live href.
-  expect(link("Sneaky").hasAttribute("href")).toBe(false);
-  expect(link("Sneaky").getAttribute("aria-disabled")).toBe("true");
+  // What passes is http(s) and paths on this site, so the other ways of
+  // running script, and a link that only looks local, are turned away with
+  // it without having to be named.
+  for (const text of [
+    "Sneaky",
+    "Capitals",
+    "Padded",
+    "Data",
+    "Vbscript",
+    "Elsewhere",
+    "Bare",
+  ]) {
+    expect(link(text).hasAttribute("href"), text).toBe(false);
+    expect(link(text).getAttribute("aria-disabled"), text).toBe("true");
+  }
 });
 
 test("switching tabs shows that section; a live refresh keeps the choice", async () => {
