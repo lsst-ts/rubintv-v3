@@ -152,6 +152,24 @@ test("unticking a column in the picker hides it from the table", async () => {
   expect(item.className).toContain("dim");
 });
 
+test("columns found only in the data follow the configured ones, by name", async () => {
+  // Whatever case their names are in, so "Alpha" doesn't sort ahead of
+  // "beta" only for its capital.
+  stub({
+    metadata: {
+      "10": { Exposure: 30, zeta: 1, beta: 2 },
+      "11": { Filter: "r_03", Alpha: 3 },
+    },
+  });
+  renderTable();
+  await screen.findByText("r_03");
+  fireEvent.click(screen.getByRole("button", { name: /Columns 2\/5/ }));
+  const offered = [...document.querySelectorAll(".scrolling-title-text")].map(
+    (el) => el.textContent,
+  );
+  expect(offered.slice(-3)).toEqual(["Alpha", "beta", "zeta"]);
+});
+
 test("clicking a column label sorts by it, then reverses", async () => {
   renderTable();
   await screen.findByText("10");

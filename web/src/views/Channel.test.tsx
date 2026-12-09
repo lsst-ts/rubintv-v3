@@ -1,11 +1,17 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { RouterProvider, createMemoryRouter } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  RouterProvider,
+  Routes,
+  createMemoryRouter,
+} from "react-router-dom";
 import { queryKeys } from "../lib/liveQuery";
 import { createQueryClient } from "../lib/queryClient";
 import { DISCONNECT_GRACE_MS, LiveProvider } from "../lib/LiveContext";
 import { routes } from "../routes";
-import { LIVE_LAG_CUE_MS, LIVE_LOAD_LIMIT_MS } from "./Channel";
+import { Channel, LIVE_LAG_CUE_MS, LIVE_LOAD_LIMIT_MS } from "./Channel";
 import {
   liveSockets,
   loseLiveConnection,
@@ -196,6 +202,27 @@ test("Shift+arrows step through the channels that share this exposure", async ()
   // monitor is the first: Shift+Left does nothing.
   await screen.findByRole("link", { name: "ImExam" });
   expect(press("ArrowLeft", true)).toBe(true);
+});
+
+test("with the camera not yet fetched, the viewer fetches it and draws nothing until then", async () => {
+  // Which viewer a channel gets depends on the camera's config. The shell
+  // normally has it already; on its own the viewer asks for it, and shows
+  // neither viewer while it waits.
+  const { container } = render(
+    <QueryClientProvider client={createQueryClient()}>
+      <LiveProvider>
+        <MemoryRouter
+          initialEntries={["/local/auxtel/monitor?seq=7&date=2026-04-10"]}
+        >
+          <Routes>
+            <Route path="/:location/:camera/:channel" element={<Channel />} />
+          </Routes>
+        </MemoryRouter>
+      </LiveProvider>
+    </QueryClientProvider>,
+  );
+  expect(container.innerHTML).toBe("");
+  expect(await screen.findByRole("img", { name: "monitor 7" })).toBeDefined();
 });
 
 test("a dated link without a seq opens that night's newest exposure", async () => {

@@ -36,6 +36,19 @@ test("month-view selectable day is a keyboard-operable button", () => {
   expect(onChange).toHaveBeenCalledWith("2026-04-10");
 });
 
+test("the Months tab comes back from the heatmap, and a click away closes the picker", () => {
+  const dialog = open();
+  const tab = (name: string) => within(dialog).getByRole("tab", { name });
+  fireEvent.click(tab("Heatmap"));
+  expect(tab("Heatmap").getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(tab("Months"));
+  expect(tab("Months").getAttribute("aria-selected")).toBe("true");
+  expect(tab("Heatmap").getAttribute("aria-selected")).toBe("false");
+
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("per-seq camera: heatmap tints by exposure count", () => {
   const dialog = open();
   fireEvent.click(within(dialog).getByRole("tab", { name: "Heatmap" }));

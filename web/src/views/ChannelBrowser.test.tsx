@@ -144,6 +144,21 @@ test("a card image shows a loading spinner until it loads", async () => {
   expect(img.className).not.toContain("chc-img-loading");
 });
 
+test("a camera with no channels says so, and one that can't be fetched says that", async () => {
+  stub({ channels: [], payload: emptyPayload, channelLatest: {} });
+  const none = renderBrowser();
+  expect(await screen.findByText("This camera has no channels.")).toBeDefined();
+  none.unmount();
+
+  // A 4xx isn't retried, so the failure shows at once.
+  globalThis.fetch = (() =>
+    Promise.resolve({ ok: false, status: 403 })) as unknown as typeof fetch;
+  renderBrowser();
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Could not load channels.",
+  );
+});
+
 test("an empty per-day channel shows its last date but keeps the live link", async () => {
   stub({
     channels: [channel("movies", { per_day: true })],
