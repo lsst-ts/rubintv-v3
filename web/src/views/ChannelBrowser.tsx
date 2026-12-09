@@ -110,13 +110,18 @@ function ChannelCard({
   // While the card's image is still loading the browser paints it top-down; dim
   // it and show a spinner until it's done so the card reads as "loading" rather
   // than half-drawn. The card is keyed by channel name (not src), so it does
-  // NOT remount on a live frame swap — re-arm the loading state whenever
-  // media.src changes; an already cached image (img.complete in the ref) clears
-  // it without a flash.
-  const [imgLoaded, setImgLoaded] = useState(false);
-  useEffect(() => setImgLoaded(false), [media.src]);
+  // NOT remount on a live frame swap. What is kept is therefore which src
+  // has loaded, not a flag: a new frame is loading simply by not being that
+  // one, and an image the browser already holds (img.complete in the ref)
+  // is loaded from the first draw, with no spinner in between. A flag set
+  // by the ref and cleared by an effect on each src lost that: the two
+  // cancelled on mount, and a cached image showed as loading until its
+  // load event.
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const imgLoaded = loadedSrc === media.src;
+  const loaded = () => setLoadedSrc(media.src);
   const imgRef = (el: HTMLImageElement | null) => {
-    if (el?.complete) setImgLoaded(true);
+    if (el?.complete) loaded();
   };
   // A live channel's tag pulses to say its card follows the newest frame,
   // which it can't while the tab's connection is down.
@@ -137,8 +142,8 @@ function ChannelCard({
                 // A preview, not the content: let the channel page's requests
                 // go first if the user clicks through mid-load.
                 fetchPriority="low"
-                onLoad={() => setImgLoaded(true)}
-                onError={() => setImgLoaded(true)}
+                onLoad={loaded}
+                onError={loaded}
                 className={imgLoaded ? undefined : "chc-img-loading"}
               />
               {!imgLoaded && (
