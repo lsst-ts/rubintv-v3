@@ -86,13 +86,17 @@ jobs:
       # again here, they must come out as committed.
       - name: API types match openapi.json
         run: npm run gen:api && git diff --exit-code -- src/lib/api-types.ts
-      # The coverage gate lives here only, set just under the suite's levels
-      # when added (statements/lines 99.7%, functions 98.3%, branches 96.1%
-      # here and 95.0% on deploy, which carries the guide).
+      # The coverage gate lives here only, set just under the suite's
+      # levels. On vitest 5, which counts statement by statement, those are
+      # 99.2% of statements, 99.8% of lines, 99.4% of functions and 96.4% of
+      # branches here; deploy, which carries the guide, reads 99.1% of
+      # statements and 95.3% of branches. The guide's timeline has a dozen
+      # guards no test can reach, which left deploy three statements of
+      # room at 99, so its statements gate sits half a point lower.
       - name: Test
         run: >-
           npm run test --
-          --coverage.thresholds.statements=99
+          --coverage.thresholds.statements=${{ startsWith(github.ref_name, 'deploy') && '98.5' || '99' }}
           --coverage.thresholds.lines=99
           --coverage.thresholds.functions=97
           --coverage.thresholds.branches=94
