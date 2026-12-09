@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 491 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 494 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -1770,6 +1770,14 @@ independent of it.
   `web/package.json` already allows, `vite` to 6.4.6 among them. The
   lockfile only; the built bundle is byte for byte the same. Seven
   remain, in `vitest` and what it brings, and need vitest 5
+- `e690c8f` (later) Move the test runner to vitest 5, which clears
+  those seven: `npm audit` now reports nothing for any dependency.
+  `vitest` and `@vitest/coverage-v8` go to 5.1.2 together, as each
+  pins the other. `web/package.json` and the lockfile only; no
+  configuration changes, and typecheck, lint and the suite pass on
+  Node 22, 24 and 26. It counts coverage statement by statement, for
+  which `9733612` (group 72) adds tests, and it gives a test "/" as
+  the base path where vitest 3 gave the dev server's `/rubintv/`
 
 ### 70. A config file that is checked whole
 The same review loaded mutated copies of the models YAML (group 2) and
@@ -1890,6 +1898,15 @@ replays each held topic" in `web/src/lib/ws.test.tsx`.
   in place of Node 25's own `localStorage` global, and Node's
   `AbortController` in place of jsdom's, which Node 24's `Request`
   refuses
+- `9733612` (later) Test the small branches vitest 5 counts apart.
+  Measured statement by statement, the same tests read 98.7% against
+  CI's 99: a guard's early return or a one-line callback's body now
+  counts on its own. The statements a test can reach get one, in
+  `FilterControl.test.tsx`, `DatePicker.test.tsx`,
+  `ChannelBrowser.test.tsx`, `Detectors.test.tsx`,
+  `CameraTable.test.tsx`, `Channel.test.tsx` and three files under
+  `web/src/lib`. They pass on vitest 3 too; on vitest 5 (`e690c8f`,
+  group 69) the suite reads 99.2%, and the thresholds are unchanged
 
 ---
 
