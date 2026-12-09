@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 489 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 491 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -1764,6 +1764,12 @@ independent of it.
   `?headerless` behaved alike on all three. Worth a look on a real
   night all the same: the live channel view (group 64) is where a late
   render would show
+- `6413bc2` (later) Take the tooling updates `npm audit` asks for. New
+  advisories against the build, lint and test tooling (none in a
+  shipped dependency) are met by moving 44 packages within the ranges
+  `web/package.json` already allows, `vite` to 6.4.6 among them. The
+  lockfile only; the built bundle is byte for byte the same. Seven
+  remain, in `vitest` and what it brings, and need vitest 5
 
 ### 70. A config file that is checked whole
 The same review loaded mutated copies of the models YAML (group 2) and
