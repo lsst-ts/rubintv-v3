@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 494 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 497 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -1907,6 +1907,19 @@ replays each held topic" in `web/src/lib/ws.test.tsx`.
   `CameraTable.test.tsx`, `Channel.test.tsx` and three files under
   `web/src/lib`. They pass on vitest 3 too; on vitest 5 (`e690c8f`,
   group 69) the suite reads 99.2%, and the thresholds are unchanged
+- `0829cdd` (later) Show a card image the browser already holds
+  without the spinner. Writing a test for that branch of the channel
+  card and the camera thumbnail (group 35) showed it did nothing: the
+  ref set "loaded", an effect on mount set it back, and React, seeing
+  no change, never asked the ref again. `ChannelCard` in
+  `views/ChannelBrowser.tsx` and `CamThumb` in `views/Location.tsx`
+  now keep which src has loaded, so nothing is reset. The tests make
+  every image report itself complete
+- `81aa35e` (later) Give deploy's statement coverage half a point of
+  room. With the guide, deploy reads 99.07% of statements on vitest 5,
+  three statements above the gate. `ci.yml` sets the statements gate
+  to 98.5 on a deploy branch, by branch name, and leaves it 99
+  elsewhere; the file is the same on every branch
 
 ---
 
