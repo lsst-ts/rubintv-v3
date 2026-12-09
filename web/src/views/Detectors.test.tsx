@@ -94,6 +94,31 @@ test("renders queued cell content and the Other Queues table from live data", as
   expect(screen.getByText("12")).toBeDefined();
 });
 
+test("the Other Queues rows are in name order, without the ones that say nothing", async () => {
+  stub();
+  const qc = createQueryClient();
+  renderDetectors(qc);
+  await screen.findByText("SFM Step 1b");
+  act(() =>
+    applyLiveMessage(qc, {
+      type: "detectorStatus",
+      data: {
+        detectors: {
+          otherQueues: { text: { queueC: "7", queueA: "12", queueB: "" } },
+        },
+      },
+    }),
+  );
+  const first = await screen.findByText("queueA");
+  const rows = [...first.closest("tbody")!.querySelectorAll("tr")].map((tr) =>
+    [...tr.querySelectorAll("td")].map((td) => td.textContent),
+  );
+  expect(rows).toEqual([
+    ["queueA", "12"],
+    ["queueC", "7"],
+  ]);
+});
+
 test("a later full snapshot replaces the previous one (no stale sets linger)", async () => {
   // The rebuild's contract is that the backend pushes the *entire* site-wide
   // snapshot on every detectorStatus message (detectors.all()), and the client

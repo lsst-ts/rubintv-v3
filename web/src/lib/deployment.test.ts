@@ -36,4 +36,12 @@ describe("readDeployment", () => {
     writeBlock('{"prefix": 7, "env": "staging"}');
     expect(readDeployment()).toEqual({});
   });
+
+  test("JSON that isn't an object falls back too", () => {
+    for (const text of ["null", "3", '"/rubintv"']) {
+      writeBlock(text);
+      expect(readDeployment()).toEqual({});
+      document.getElementById("rubintv-deployment")?.remove();
+    }
+  });
 });

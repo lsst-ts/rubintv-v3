@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { formatCell } from "../lib/metaCells";
+import { cellFlagClass, formatCell } from "../lib/metaCells";
 
 test("integers render without a spurious .000 suffix", () => {
   // Regression: the old unconditional toFixed(3) rendered every JSON number
@@ -21,4 +21,13 @@ test("non-numeric and empty values pass through", () => {
   expect(formatCell(undefined)).toEqual({ display: "—" });
   // A numeric string that is a whole number stays as-is.
   expect(formatCell("5")).toEqual({ display: "5" });
+});
+
+test("a row's flag tokens become cell classes; none, or only spaces, give no class", () => {
+  expect(cellFlagClass("measured")).toBe("cell-measured");
+  expect(cellFlagClass("  Bad  Not Done ")).toBe("cell-bad cell-not cell-done");
+  expect(cellFlagClass("a/b")).toBe("cell-a-b");
+  expect(cellFlagClass(null)).toBe("");
+  expect(cellFlagClass(undefined)).toBe("");
+  expect(cellFlagClass("   ")).toBe("");
 });

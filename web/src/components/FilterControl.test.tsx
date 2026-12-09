@@ -184,6 +184,40 @@ test("Enter in the value box adds the filter; a blank value adds nothing", () =>
   ).toContain("1");
 });
 
+test("a click away closes the form, and a chip's editor too", () => {
+  render(<Harness initial={[{ col: "Filter", op: "=", value: "z_20" }]} />);
+  openForm();
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("dialog", { name: "Add filter" })).toBeNull();
+
+  const chip = screen.getByTitle("Edit filter");
+  fireEvent.click(chip);
+  expect(chip.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.pointerDown(document.body);
+  expect(chip.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a press on the column list leaves the focus in the search box", () => {
+  // The press is prevented, so the box isn't blurred (which would close the
+  // list) before the click on a column lands.
+  render(<Harness />);
+  const form = openForm();
+  const combo = within(form).getByLabelText("Filter column");
+  fireEvent.change(combo, { target: { value: "e" } });
+  // fireEvent returns false when a handler called preventDefault.
+  expect(fireEvent.mouseDown(form.querySelector(".list")!)).toBe(false);
+});
+
+test("with no columns to choose from the form still opens, with none chosen", () => {
+  render(
+    <FilterControl columns={[]} metadata={{}} filters={[]} setFilters={() => {}} />,
+  );
+  const form = openForm();
+  expect(
+    (within(form).getByLabelText("Filter column") as HTMLInputElement).value,
+  ).toBe("");
+});
+
 test("with several filters a 'clear all' removes them together", () => {
   render(
     <Harness

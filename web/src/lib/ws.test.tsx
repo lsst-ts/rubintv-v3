@@ -8,7 +8,12 @@ import {
   pushRawLiveFrame,
 } from "../test-setup";
 import { BASE } from "./basePath";
-import { DISCONNECT_GRACE_MS, LiveProvider, useLiveTopic } from "./LiveContext";
+import {
+  DISCONNECT_GRACE_MS,
+  LiveProvider,
+  useLive,
+  useLiveTopic,
+} from "./LiveContext";
 import { createQueryClient } from "./queryClient";
 import { SILENCE_LIMIT_MS, useWebSocket } from "./ws";
 
@@ -242,6 +247,32 @@ test("a view's topic follows what it is given and is let go when it leaves", () 
   expect(sentOn(0).slice(3)).toEqual([
     { action: "unsubscribe", ...topic("auxtel") },
   ]);
+});
+
+test("a view with no topic subscribes to nothing, and one outside the tab's connection is told so", () => {
+  function View() {
+    useLiveTopic(null);
+    return null;
+  }
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <LiveProvider>
+        <View />
+      </LiveProvider>
+    </QueryClientProvider>,
+  );
+  openNewest();
+  expect(sentOn(0)).toEqual([]);
+
+  // React logs what a render throws; keep that out of the run's output.
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(() => renderHook(() => useLive())).toThrow(
+      "useLive must be used within LiveProvider",
+    );
+  } finally {
+    quiet.mockRestore();
+  }
 });
 
 test("a subscription is released once its last holder lets go", () => {
