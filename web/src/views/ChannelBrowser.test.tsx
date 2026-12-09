@@ -144,6 +144,29 @@ test("a card image shows a loading spinner until it loads", async () => {
   expect(img.className).not.toContain("chc-img-loading");
 });
 
+test("a card whose image the browser already holds never shows as loading", async () => {
+  const held = vi
+    .spyOn(HTMLImageElement.prototype, "complete", "get")
+    .mockReturnValue(true);
+  try {
+    stub({
+      channels: [channel("witness")],
+      payload: {
+        ...emptyPayload,
+        channels: { witness: [1, 2] },
+        extensions: { witness: { default: "png", exceptions: {} } },
+      },
+      channelLatest: { witness: NEWEST },
+    });
+    renderBrowser();
+    const img = await screen.findByRole("img", { name: /witness latest/ });
+    expect(img.className).not.toContain("chc-img-loading");
+    expect(screen.queryByRole("status", { name: "Loading image" })).toBeNull();
+  } finally {
+    held.mockRestore();
+  }
+});
+
 test("a camera with no channels says so, and one that can't be fetched says that", async () => {
   stub({ channels: [], payload: emptyPayload, channelLatest: {} });
   const none = renderBrowser();

@@ -85,6 +85,20 @@ test("a camera with a primary image renders it with the shared loading treatment
   expect(screen.getByLabelText("Loading image")).toBeDefined();
 });
 
+test("a thumbnail the browser already holds shows at once", async () => {
+  const held = vi
+    .spyOn(HTMLImageElement.prototype, "complete", "get")
+    .mockReturnValue(true);
+  try {
+    renderAt("/local");
+    const img = (await screen.findByAltText("")) as HTMLImageElement;
+    expect(img.className).not.toContain("chc-img-loading");
+    expect(screen.queryByLabelText("Loading image")).toBeNull();
+  } finally {
+    held.mockRestore();
+  }
+});
+
 test("a camera with no primary image shows the placeholder, not a broken image", async () => {
   renderAt("/local");
   // AuxTel has no primary_image, so its thumb is the shared empty placeholder

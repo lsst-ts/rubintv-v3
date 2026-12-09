@@ -15,18 +15,18 @@ import { BrandHero } from "../components/BrandHero";
 // shrunk copy (api.thumbUrl) rather than the full frame. Reuses the Channels
 // grid's image-loading logic (see ChannelBrowser's ChannelCard): the image
 // fades in once loaded rather than painting top-down, with a spinner overlay
-// meanwhile — keyed on src so a swap re-arms it and a cached image (img.complete
-// in the ref) clears without a flash. Falls back to the shared "no recent
-// frame" placeholder when there's no indexed frame or the image fails to load.
+// meanwhile. It keeps which src has loaded, so a swap is loading at once and
+// a cached image (img.complete in the ref) never is. Falls back to the shared
+// "no recent frame" placeholder when there's no indexed frame or the image
+// fails to load.
 function CamThumb({ src, offline }: { src: string | null; offline: boolean }) {
-  const [imgLoaded, setImgLoaded] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const imgLoaded = loadedSrc === src;
   const [failed, setFailed] = useState(false);
-  // The card doesn't remount on a live frame swap, so re-arm loading and clear
-  // a prior failure whenever src changes. Without this a single transient 404
-  // pinned the card to "no recent frame" permanently, and a new frame painted
-  // top-down with no spinner.
+  // The card doesn't remount on a live frame swap, so a prior failure is
+  // cleared whenever src changes. Without this a single transient 404 pinned
+  // the card to "no recent frame" permanently.
   useEffect(() => {
-    setImgLoaded(false);
     setFailed(false);
   }, [src]);
   // Nor is a failure final once the tab's connection has dropped and come
@@ -34,7 +34,7 @@ function CamThumb({ src, offline }: { src: string | null; offline: boolean }) {
   const reconnects = useReconnects();
   useEffect(() => setFailed(false), [reconnects]);
   const imgRef = (el: HTMLImageElement | null) => {
-    if (el?.complete) setImgLoaded(true);
+    if (el?.complete) setLoadedSrc(src);
   };
   if (offline || !src || failed)
     return (
@@ -53,7 +53,7 @@ function CamThumb({ src, offline }: { src: string | null; offline: boolean }) {
         // A preview, not the content: let the next page's requests go first
         // if the user clicks through while thumbnails are still arriving.
         fetchPriority="low"
-        onLoad={() => setImgLoaded(true)}
+        onLoad={() => setLoadedSrc(src)}
         onError={() => setFailed(true)}
       />
       {!imgLoaded && (
