@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { BASE } from "../lib/basePath";
 import { createQueryClient } from "../lib/queryClient";
 import { Guide } from "./Guide";
 import type { GuideBlocksOut, GuideConfigOut, ProgramNamesOut } from "../lib/types";
@@ -133,7 +134,7 @@ test("clicking a block fills the info panel with its details and links", async (
   const range = screen.getByText("10 - 50") as HTMLAnchorElement;
   expect(range.tagName).toBe("A");
   expect(range.getAttribute("href")).toBe(
-    "/rubintv/summit/lsstcam?date=2025-04-12&seq_filter=between10_50",
+    `${BASE}/summit/lsstcam?date=2025-04-12&seq_filter=between10_50`,
   );
   // The observing day is the link to that night's camera page; the new-tab
   // icon is part of each link's accessible name.
@@ -141,7 +142,7 @@ test("clicking a block fills the info panel with its details and links", async (
   const rubintv = screen.getByRole("link", {
     name: "2025-04-12 (opens in a new tab)",
   }) as HTMLAnchorElement;
-  expect(rubintv.getAttribute("href")).toBe("/rubintv/summit/lsstcam?date=2025-04-12");
+  expect(rubintv.getAttribute("href")).toBe(`${BASE}/summit/lsstcam?date=2025-04-12`);
   expect(screen.getByText("External links:")).toBeDefined();
   expect(screen.queryByText("RubinTV")).toBeNull();
   const fits = screen.getByText("FITS image viewer") as HTMLAnchorElement;
@@ -159,6 +160,34 @@ test("clicking a block fills the info panel with its details and links", async (
     "noopener",
     "noopener noreferrer",
   ]);
+});
+
+test("an instrument with no camera page gets no links into the table", async () => {
+  // Its seq range and observing day are still shown, as plain text.
+  mockApi({
+    config: {
+      ...config,
+      instruments: [{ ...config.instruments[0], location: null, camera: null }],
+    },
+  });
+  const { container } = renderGuide();
+  const block = await waitFor(() => {
+    const el = container.querySelector("rect.block");
+    if (!el) throw new Error("no block yet");
+    return el;
+  });
+  fireEvent.click(block);
+  expect(screen.getByText("Block Information")).toBeDefined();
+  expect(screen.getByText("10 - 50").tagName).not.toBe("A");
+  expect(container.querySelectorAll(".guide-panel-content a")).toHaveLength(0);
+});
+
+test("a guide that has never been updated says so", async () => {
+  mockApi({ blocks: { ...blocks, updated_at: null } });
+  renderGuide();
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toContain("updated never"),
+  );
 });
 
 test("search finds programs by description and selects them", async () => {
@@ -273,14 +302,14 @@ test("a block across day_obs rollovers links each night's part of its seq range"
     // Seq numbers restart each night, so whichever night's part is clicked
     // the panel links each night and that night's own seq range.
     expect(links("Observation Days:")).toEqual([
-      ["2025-04-12", "/rubintv/summit/lsstcam?date=2025-04-12"],
-      ["2025-04-13", "/rubintv/summit/lsstcam?date=2025-04-13"],
-      ["2025-04-14", "/rubintv/summit/lsstcam?date=2025-04-14"],
+      ["2025-04-12", `${BASE}/summit/lsstcam?date=2025-04-12`],
+      ["2025-04-13", `${BASE}/summit/lsstcam?date=2025-04-13`],
+      ["2025-04-14", `${BASE}/summit/lsstcam?date=2025-04-14`],
     ]);
     expect(links("Sequence Ranges:")).toEqual([
-      ["300 - 420", "/rubintv/summit/lsstcam?date=2025-04-12&seq_filter=between300_420"],
-      ["1 - 980", "/rubintv/summit/lsstcam?date=2025-04-13&seq_filter=between1_980"],
-      ["1 - 4", "/rubintv/summit/lsstcam?date=2025-04-14&seq_filter=between1_4"],
+      ["300 - 420", `${BASE}/summit/lsstcam?date=2025-04-12&seq_filter=between300_420`],
+      ["1 - 980", `${BASE}/summit/lsstcam?date=2025-04-13&seq_filter=between1_980`],
+      ["1 - 4", `${BASE}/summit/lsstcam?date=2025-04-14&seq_filter=between1_4`],
     ]);
     // O opens the range on the night clicked.
     fireEvent.keyDown(document, { key: "o" });

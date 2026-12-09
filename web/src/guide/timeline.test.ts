@@ -8,13 +8,21 @@ import type { GuideBlockDatum, GuideBlockInput, RenderGuideOptions } from "./tim
 // renders. futureMonths: 0 keeps the chart to the nights the blocks cover, so
 // the per-row twilight and moon searches stay quick.
 
-// Pass-through spies, so a test can make the sun/moon searches fail.
+// Pass-through spies, so a test can make the sun/moon searches fail; and an
+// Observer that can be made to fail outright, before any search is tried.
+const sky = vi.hoisted(() => ({ broken: false }));
 vi.mock("astronomy-engine", async (importOriginal) => {
   const mod = await importOriginal<typeof import("astronomy-engine")>();
   return {
     ...mod,
     SearchAltitude: vi.fn(mod.SearchAltitude),
     SearchRiseSet: vi.fn(mod.SearchRiseSet),
+    Observer: new Proxy(mod.Observer, {
+      construct(target, args) {
+        if (sky.broken) throw new Error("no observer");
+        return new target(...(args as ConstructorParameters<typeof target>));
+      },
+    }),
   };
 });
 
@@ -162,6 +170,27 @@ describe("drawing", () => {
     }
   });
 
+  test("a night whose sky can't be worked out at all is still drawn, as daylight", () => {
+    // Not a search that found nothing, but the calculation itself failing:
+    // the chart must not go down with it.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    sky.broken = true;
+    try {
+      mount([NIGHTS[1]]);
+      expect(rects()).toHaveLength(1);
+      const bands = root.querySelectorAll(".twilight-background");
+      expect(bands).toHaveLength(1);
+      expect(bands[0].getAttribute("fill")).toBe("#ffffe0");
+      expect(root.querySelectorAll(".moon-overlay")).toHaveLength(0);
+      expect(error.mock.calls.map((call) => call[0])).toEqual([
+        "Error calculating twilight for 2025-04-12:",
+        "Error calculating moon times for 2025-04-12:",
+      ]);
+    } finally {
+      sky.broken = false;
+    }
+  });
+
   test("dispose removes the chart, the tooltip and the document listeners", () => {
     mount();
     expect(document.querySelector(".guide-tooltip")).not.toBeNull();
@@ -193,6 +222,15 @@ describe("time-zone axes", () => {
     mount();
     expect(axisOpacity("x-axis-clst")).toBe(summer ? "1" : "0.3");
     expect(axisOpacity("x-axis-clt")).toBe(summer ? "0.3" : "1");
+  });
+
+  test("an axis behind UTC wraps to the evening before, not to a negative hour", () => {
+    // With the day starting at 00:00 UTC, Chile's clocks begin it at 20:00
+    // and 21:00 the evening before.
+    mount(NIGHTS, { dayStartUtcHour: 0 });
+    const first = (cls: string) => root.querySelector(`.${cls} .tick text`)?.textContent;
+    expect(first("x-axis-clt")).toBe("20:00");
+    expect(first("x-axis-clst")).toBe("21:00");
   });
 
   test("the local axis is labelled with the zone's abbreviation, or its UTC offset", () => {
@@ -574,6 +612,17 @@ describe("keyboard", () => {
     expect(selected()).toEqual(["BLOCK-T502#1"]);
   });
 
+  test("with nothing selected the arrows, Enter and O do nothing", () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    mount();
+    for (const k of ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Enter", "o"]) {
+      key(k);
+    }
+    expect(selected()).toEqual([]);
+    expect(panelTitle()).toBe("Selection Info");
+    expect(open).not.toHaveBeenCalled();
+  });
+
   test("Escape, or a click on empty chart, clears the selection", () => {
     mount();
     fireEvent.click(rect("BLOCK-T1", 10));
@@ -665,6 +714,20 @@ describe("program keys", () => {
     key("o", { metaKey: true });
     key("o", { ctrlKey: true });
     expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  test("a program opened from search has no current block for Enter or O to act on", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    mount(NIGHTS, { rangeHref: (_d, night) => `/table/${night.day}/${night.seq_num_0}` });
+    search("T3");
+    fireEvent.click(resultItems()[0]);
+    expect(panelTitle()).toBe("Program Summary");
+    expect(selected()).toEqual([]);
+    key("Enter");
+    key("o");
+    expect(panelTitle()).toBe("Program Summary");
+    expect(selected()).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
   });
 
   test("Enter on a focused link is the link's, and Escape clears a program too", () => {
@@ -836,6 +899,17 @@ describe("scrolling", () => {
     column.style.position = "static";
     window.dispatchEvent(new Event("resize"));
     expect(column.style.maxHeight).toBe("");
+  });
+
+  test("a page with nothing to scroll by is left where it is", () => {
+    // No scroll pane around the chart, and a window without scrollTo:
+    // picking a block from search wants it centred, and settles for
+    // selecting it.
+    (window as { scrollTo?: unknown }).scrollTo = undefined;
+    mount(COLUMN);
+    search("T609");
+    fireEvent.click(resultItems()[0]);
+    expect(selected()).toEqual(["BLOCK-T609#1"]);
   });
 
   test("a pane that can't scroll is ignored", () => {
