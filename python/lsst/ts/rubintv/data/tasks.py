@@ -943,9 +943,14 @@ class PollEngine:
         Returns the events found and the listings made.
 
         One listing names the camera's dates; each is then listed and
-        reconciled on its own, and a date the index holds that the bucket no
-        longer has is dropped (e.g. a warm-start slice whose keys were
-        deleted while the app was down). Listing the whole ``{camera}/``
+        reconciled on its own. A date the index holds that the listing of
+        dates left out (e.g. a warm-start slice whose keys were deleted
+        while the app was down) is listed in the same way, and dropped only
+        when its own listing finds it empty: were it dropped on the word of
+        the listing of dates, one such listing that came back short would
+        take every date it missed out of the index and off the cache volume.
+        A date left out that still has objects is kept and logged
+        (``poll.historical.dates_unlisted``). Listing the whole ``{camera}/``
         prefix at once held every key the camera has, three times over, and
         then indexed them in one pass that stopped the event loop for
         seconds: a cost that grew with the bucket. A date at a time, the
@@ -965,12 +970,20 @@ class PollEngine:
         events = 0
         for date in listed:
             events += await self._list_date("historical", loc, cam, date)
-        gone = known - dates - live - self._live_days()
-        if gone:
-            outcome = await self._store.reconcile(
-                (loc, cam), set(), ScanScope(dates=frozenset(gone))
+        unlisted = sorted(known - dates - live - self._live_days(), reverse=True)
+        still_there = 0
+        for date in unlisted:
+            found = await self._list_date("historical", loc, cam, date)
+            events += found
+            still_there += bool(found)
+        if still_there:
+            log.warning(
+                "poll.historical.dates_unlisted",
+                location=loc,
+                camera=cam,
+                unlisted=len(unlisted),
+                still_there=still_there,
             )
-            await self._evict_slices(loc, cam, outcome.dropped)
         # Recent may not have run (window=0); the full sweep also makes
         # recent data present, so mark both as it finishes each camera.
         self._mark(loc, cam, "recent_ready")
@@ -980,7 +993,7 @@ class PollEngine:
         # redundant.
         if self._recent_window_days <= 0:
             await self._warm_metadata(loc, cam)
-        return events, len(listed) + 1
+        return events, len(listed) + len(unlisted) + 1
 
     async def scan_date(self, location: str, camera: str, date: str) -> int:
         """Scan one camera-date prefix on demand and apply it to the store.

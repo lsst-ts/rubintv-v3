@@ -38,7 +38,7 @@ import pytest
 from botocore.exceptions import EndpointConnectionError
 from lsst.ts.rubintv.config.models import Location
 from lsst.ts.rubintv.data.events import ObjectKind
-from lsst.ts.rubintv.data.source import S3Poller
+from lsst.ts.rubintv.data.source import S3Poller, TruncatedListingError
 from lsst.ts.rubintv.s3.client import S3ClientPool
 from moto import mock_aws
 
@@ -172,6 +172,37 @@ def test_list_dates_fails_whole_when_a_later_page_does(
         poller.put(f"lsstcam/{day}/c/000001/a.png")  # type: ignore[operator]
     fail_listing_after(poller.client, pages=1)
     with pytest.raises(EndpointConnectionError):
+        poller.poller.list_dates("local", "lsstcam")
+
+
+def end_listings_truncated(client: Any) -> None:
+    """Have a listing's last page say there is more, with no token for it."""
+
+    def after_call(parsed: dict[str, Any], **_: Any) -> None:
+        if not parsed.get("NextContinuationToken"):
+            parsed["IsTruncated"] = True
+
+    client.meta.events.register("after-call.s3.ListObjectsV2", after_call)
+
+
+def test_scan_refuses_a_listing_that_ends_truncated(poller: PollerFixture) -> None:
+    # botocore stops paging when a page gives no token for the next, even
+    # one that says it isn't the last. What it has by then looks like a
+    # whole listing, and the store would drop everything after the cut.
+    for seq in range(1, PAGE + 2):
+        poller.put(f"lsstcam/2026-04-10/c/{seq:06d}/a.png")  # type: ignore[operator]
+    end_listings_truncated(poller.client)
+    with pytest.raises(TruncatedListingError, match="lsstcam/2026-04-10/.*2 page"):
+        poller.poller.scan("local", "lsstcam/2026-04-10/")
+
+
+def test_list_dates_refuses_a_listing_that_ends_truncated(
+    poller: PollerFixture,
+) -> None:
+    # Dates list in order, so the ones cut off would be the newest.
+    poller.put("lsstcam/2026-04-10/c/000001/a.png")  # type: ignore[operator]
+    end_listings_truncated(poller.client)
+    with pytest.raises(TruncatedListingError, match="rubintv-local/lsstcam/"):
         poller.poller.list_dates("local", "lsstcam")
 
 
