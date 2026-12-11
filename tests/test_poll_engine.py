@@ -116,7 +116,7 @@ def _engine(
     engine = PollEngine(
         _models(),
         EventStore(),
-        poller,  # type: ignore[arg-type]  # duck-typed DataSource
+        poller,
         previous_day_refresh=previous_day_refresh,
         recent_window_days=window,
         recent_refresh=recent_refresh,
@@ -193,7 +193,7 @@ async def test_full_sweep_prunes_stale_warm_start_date() -> None:
     engine = PollEngine(
         _models(),
         store,
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=0,
         cache_slice_deleter=delete_slices,
     )
@@ -224,7 +224,7 @@ async def test_full_sweep_never_prunes_the_current_day() -> None:
     engine = PollEngine(
         _models(),
         store,
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=0,
     )
     assert today in store.calendar("loc", "cam")
@@ -287,7 +287,7 @@ async def test_full_sweep_keeps_observed_dates() -> None:
     engine = PollEngine(
         _models(),
         store,
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=0,
     )
     await engine._sweep_camera(LOC, CAM)
@@ -437,7 +437,7 @@ async def test_rollover_is_announced_once_for_every_location() -> None:
     # Each location's loop notices the new day for itself and lists its own
     # old day once more; the first to notice tells every camera's pages.
     poller = FakePoller()
-    engine = PollEngine(_two_locations(), EventStore(), poller)  # type: ignore[arg-type]
+    engine = PollEngine(_two_locations(), EventStore(), poller)
     engine._current_day = "2020-01-01"
     published: list[tuple[str, str]] = []
     publish = engine._store.bus.publish
@@ -462,7 +462,7 @@ async def test_scan_date_fills_store_on_demand() -> None:
     engine = PollEngine(
         _models(),
         store,
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=0,
     )
     applied = await engine.scan_date("loc", "cam", "2026-01-05")
@@ -527,7 +527,7 @@ async def test_scan_date_asks_again_after_a_listing_that_failed() -> None:
     engine = PollEngine(
         _models(),
         store,
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=0,
     )
     assert await engine.scan_date("loc", "cam", "2026-01-05") == 0
@@ -592,7 +592,7 @@ async def test_s3_healthy_flips_false_on_failed_cycle() -> None:
     engine = PollEngine(
         _models(),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=1,
     )
     poller.fail = True
@@ -605,7 +605,7 @@ async def test_s3_healthy_recovers_after_good_cycle() -> None:
     engine = PollEngine(
         _models(),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=1,
     )
     poller.fail = True
@@ -625,7 +625,7 @@ async def test_a_listing_that_fails_takes_nothing_out_of_the_store() -> None:
     # tonight's frames would leave every page for as long as S3 was down.
     poller = FlakyPoller()
     store = EventStore()
-    engine = PollEngine(_models(), store, poller, recent_window_days=1)  # type: ignore[arg-type]
+    engine = PollEngine(_models(), store, poller, recent_window_days=1)
     await _run_one_current_cycle(engine)
     day = get_current_day_obs()
     assert store.calendar("loc", "cam") == [day]
@@ -673,7 +673,7 @@ async def test_s3_slow_flips_true_when_cycle_exceeds_threshold(
     engine = PollEngine(
         _models(),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=1,
     )
     await _run_one_current_cycle(engine)
@@ -691,7 +691,7 @@ async def test_s3_slow_cleared_when_cycle_fails() -> None:
     engine = PollEngine(
         _models(),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=1,
     )
     engine._polls["loc"].slow = True  # pretend a prior slow cycle set it
@@ -989,7 +989,7 @@ async def test_a_retried_round_carries_on_from_the_camera_that_failed() -> None:
     engine = PollEngine(
         Models(locations=[location]),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=3,
     )
 
@@ -1033,7 +1033,7 @@ async def test_a_rescan_asked_for_during_a_retry_starts_the_round_again() -> Non
     engine = PollEngine(
         Models(locations=[location]),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=0,
     )
 
@@ -1125,7 +1125,7 @@ async def test_a_location_that_cant_be_reached_holds_up_no_other(
     engine = PollEngine(
         _two_locations(),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         poll_interval=0.0,
         recent_window_days=3,
         on_ready=lambda: ready.append(True),
@@ -1160,7 +1160,7 @@ async def test_ready_waits_for_every_locations_first_cycle() -> None:
     engine = PollEngine(
         _two_locations(),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         on_ready=lambda: ready.append(True),
     )
     one, two = engine._models.locations
@@ -1178,7 +1178,7 @@ async def test_an_app_with_no_locations_is_ready_at_once() -> None:
     engine = PollEngine(
         Models(locations=[]),
         EventStore(),
-        FakePoller(),  # type: ignore[arg-type]
+        FakePoller(),
         on_ready=lambda: ready.append(True),
     )
     engine.start()
@@ -1377,7 +1377,7 @@ async def test_a_cycle_that_never_ends_is_reported_stalled(
     engine = PollEngine(
         _models(),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=0,
         on_ready=lambda: ready.append(True),
     )
@@ -1447,7 +1447,7 @@ def _cached_engine(cache: _HeldCache) -> PollEngine:
     return PollEngine(
         _models(),
         EventStore(),
-        FakePoller(),  # type: ignore[arg-type]
+        FakePoller(),
         recent_window_days=0,
         cache_slice_writer=cache.write,
         cache_slice_deleter=cache.delete,
@@ -1524,7 +1524,7 @@ async def test_each_locations_cache_is_rewritten_after_its_own_sweep() -> None:
     engine = PollEngine(
         _two_locations(),
         EventStore(),
-        FakePoller(),  # type: ignore[arg-type]
+        FakePoller(),
         cache_writer=rewrite,
     )
     first = asyncio.ensure_future(engine._rewrite_location("one"))
@@ -1569,7 +1569,7 @@ async def test_a_failed_cache_write_fails_no_scan(
     engine = PollEngine(
         _models(),
         EventStore(),
-        FakePoller(),  # type: ignore[arg-type]
+        FakePoller(),
         recent_window_days=0,
         cache_writer=rewrite,
         cache_slice_writer=write,
@@ -1609,7 +1609,7 @@ async def test_full_sweep_keeps_a_date_its_listing_of_dates_left_out(
     engine = PollEngine(
         _models(),
         EventStore(),
-        poller,  # type: ignore[arg-type]
+        poller,
         recent_window_days=0,
         cache_slice_deleter=delete_slices,
     )
@@ -1640,3 +1640,215 @@ async def test_full_sweep_says_nothing_of_dates_that_have_really_gone(
     await engine._sweep_camera(LOC, CAM)
     assert engine._store.calendar("loc", "cam") == ["2026-01-01"]
     assert logged.of("poll.historical.dates_unlisted") == []
+
+
+# -- a push source ------------------------------------------------------------
+
+
+def _pushed(kind: ObjectKind, key: str, etag: str | None = "e") -> ObjectEvent:
+    return ObjectEvent(kind=kind, location="loc", key=key, etag=etag)
+
+
+async def test_ingest_indexes_what_a_push_source_reports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Objects written reach the index and the cache volume with no listing
+    # at all, whatever date they are under.
+    logged = _Logged()
+    monkeypatch.setattr(tasks, "log", logged)
+    written: list[set[tuple[str, str, str]]] = []
+
+    async def write_slices(touched: set[tuple[str, str, str]]) -> None:
+        written.append(touched)
+
+    poller = FakePoller()
+    store = EventStore()
+    engine = PollEngine(
+        _models(), store, poller, recent_window_days=0, cache_slice_writer=write_slices
+    )
+    today = get_current_day_obs()
+    batch = [
+        _pushed(ObjectKind.CREATED, f"cam/{today}/c/000007/a.png"),
+        _pushed(ObjectKind.CREATED, "cam/2026-01-05/metadata.json"),
+    ]
+    await engine.ingest(batch)
+    index = store.date_index("loc", "cam", today)
+    assert index is not None and index.channels == {"c": {7}}
+    past = store.date_index("loc", "cam", "2026-01-05")
+    assert past is not None and past.has_metadata
+    assert written == [{("loc", "cam", today), ("loc", "cam", "2026-01-05")}]
+    assert poller.scanned == []
+    assert logged.of("poll.push") == [{"events": 2, "slices_touched": 2}]
+    # The same notifications again (they may come twice) change nothing.
+    await engine.ingest(batch)
+    assert len(written) == 1 and len(logged.of("poll.push")) == 1
+
+
+async def test_ingest_notices_a_file_rewritten_in_place() -> None:
+    # A listing reports an ETag in its quotes and a notification reports it
+    # bare: the same file either way, and a different one when it differs.
+    engine, _ = _engine(window=0)
+    store = engine._store
+    key = "cam/2026-01-05/metadata.json"
+    await store.apply([_pushed(ObjectKind.CREATED, key, etag='"m1"')])
+    bus_changes: list[str] = []
+    store.bus.publish = lambda change: bus_changes.append(change.type)  # type: ignore[method-assign]
+    await engine.ingest([_pushed(ObjectKind.CREATED, key, etag="m1")])
+    assert bus_changes == []
+    await engine.ingest([_pushed(ObjectKind.CREATED, key, etag="m2")])
+    assert bus_changes == ["metadata"]
+
+
+async def test_ingest_lists_a_date_again_when_told_of_a_removal() -> None:
+    # A removal isn't taken on the notification's word: the index holds a
+    # slot, not the file in it, and the notice may be late. The date is
+    # listed, and the listing drops what has gone.
+    engine, poller = _engine(window=0)
+    store = engine._store
+    await store.apply(
+        [
+            _pushed(ObjectKind.CREATED, f"cam/2026-01-05/c/00000{n}/a.png")
+            for n in (1, 2)
+        ]
+    )
+    # The fake bucket has frame 1 of any date and nothing else.
+    await engine.ingest([_pushed(ObjectKind.REMOVED, "cam/2026-01-05/c/000002/a.png")])
+    assert poller.scanned == [("loc", "cam/2026-01-05/")]
+    index = store.date_index("loc", "cam", "2026-01-05")
+    assert index is not None and index.channels == {"c": {1}}
+    # A frame the notice names that the bucket still has stays where it is.
+    poller.scanned.clear()
+    await engine.ingest([_pushed(ObjectKind.REMOVED, "cam/2026-01-05/c/000001/a.png")])
+    assert poller.scanned == [("loc", "cam/2026-01-05/")]
+    assert index.channels == {"c": {1}}
+
+
+async def test_ingest_lists_a_date_once_for_all_its_removals() -> None:
+    evicted: list[set[tuple[str, str, str]]] = []
+
+    async def delete_slices(pruned: set[tuple[str, str, str]]) -> None:
+        evicted.append(pruned)
+
+    poller = FakePoller()
+    poller.empty = {"2026-01-05"}
+    engine = PollEngine(
+        _models(),
+        EventStore(),
+        poller,
+        recent_window_days=0,
+        cache_slice_deleter=delete_slices,
+    )
+    await _seed_dates(engine, ["2026-01-05"])
+    await engine.ingest(
+        [
+            _pushed(ObjectKind.REMOVED, f"cam/2026-01-05/c/{seq:06d}/a.png")
+            for seq in range(1, 50)
+        ]
+    )
+    assert poller.scanned == [("loc", "cam/2026-01-05/")]
+    assert engine._store.calendar("loc", "cam") == []
+    assert evicted == [{("loc", "cam", "2026-01-05")}]
+
+
+async def test_ingest_leaves_a_removal_on_a_live_day_to_its_loop() -> None:
+    # Today and yesterday are listed by loops of their own, which would
+    # reconcile against an older listing than one made here.
+    today, yesterday = recent_day_obs(2)
+    removals = [
+        _pushed(ObjectKind.REMOVED, f"cam/{day}/c/000001/a.png")
+        for day in (today, yesterday)
+    ]
+    engine, poller = _engine(window=0)
+    await engine.ingest(removals)
+    assert poller.scanned == []
+    # With no previous-day loop, yesterday is nobody's and is listed here.
+    engine, poller = _engine(window=0, previous_day_refresh=0.0)
+    await engine.ingest(removals)
+    assert poller.scanned == [("loc", f"cam/{yesterday}/")]
+
+
+async def test_ingest_carries_on_when_listing_a_removal_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logged = _Logged()
+    monkeypatch.setattr(tasks, "log", logged)
+    poller = FlakyPoller()
+    poller.fail = True
+    engine, _ = _engine(window=0, poller=poller)
+    await _seed_dates(engine, ["2026-01-05", "2026-01-06"])
+    await engine.ingest(
+        [
+            _pushed(ObjectKind.REMOVED, f"cam/{day}/c/000001/a.png")
+            for day in ("2026-01-05", "2026-01-06")
+        ]
+    )
+    # Both were tried, neither dropped: a listing that failed says nothing.
+    assert [fields["prefix"] for fields in logged.of("poll.push.error")] == [
+        "cam/2026-01-05/",
+        "cam/2026-01-06/",
+    ]
+    assert engine._store.calendar("loc", "cam") == ["2026-01-06", "2026-01-05"]
+
+
+async def test_ingest_passes_over_keys_under_no_date() -> None:
+    engine, poller = _engine(window=0)
+    await engine.ingest(
+        [
+            _pushed(ObjectKind.CREATED, "cam/readme.txt"),
+            _pushed(ObjectKind.CREATED, "cam/2026-01-05"),
+            _pushed(ObjectKind.REMOVED, "cam/scratch/notes.txt"),
+            _pushed(ObjectKind.REMOVED, "stray"),
+        ]
+    )
+    assert engine._store.calendar("loc", "cam") == []
+    assert poller.scanned == [] and not engine._pushed
+
+
+async def test_a_listing_begun_before_a_push_is_not_reconciled_against() -> None:
+    # A listing in flight when a notification arrives may predate the object
+    # it names. Reconciling against it would drop that object, and with no
+    # second notification nothing would put it back until the date was
+    # listed again. The date is left as it is; its next listing, begun
+    # after the push, reconciles as usual.
+    today = get_current_day_obs()
+    poller = _HeldPoller()
+    engine, _ = _engine(window=0, poller=poller)
+    store = engine._store
+    listing = asyncio.ensure_future(engine._list_date("day", "loc", "cam", today))
+    await asyncio.to_thread(poller.begun.wait)
+    await engine.ingest([_pushed(ObjectKind.CREATED, f"cam/{today}/c/000002/a.png")])
+    poller.release.set()
+    await asyncio.wait_for(listing, timeout=5.0)
+    index = store.date_index("loc", "cam", today)
+    # Frame 1 from the listing, frame 2 from the push it didn't see.
+    assert index is not None and index.channels == {"c": {1, 2}}
+    # The fake bucket never has frame 2, so the next listing drops it: the
+    # push held off one reconcile, not the date's reconciling.
+    await engine._list_date("day", "loc", "cam", today)
+    assert index.channels == {"c": {1}}
+
+
+async def test_a_date_opened_on_demand_is_not_reconciled_past_a_push() -> None:
+    poller = _HeldPoller()
+    engine, _ = _engine(window=0, poller=poller)
+    scan = asyncio.ensure_future(engine.scan_date("loc", "cam", "2026-01-05"))
+    await asyncio.to_thread(poller.begun.wait)
+    await engine.ingest([_pushed(ObjectKind.CREATED, "cam/2026-01-05/c/000002/a.png")])
+    poller.release.set()
+    assert await asyncio.wait_for(scan, timeout=5.0) == 1
+    index = engine._store.date_index("loc", "cam", "2026-01-05")
+    assert index is not None and index.channels == {"c": {1, 2}}
+
+
+async def test_pushes_remembered_are_bounded_oldest_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tasks, "_PUSHED_MAX", 2)
+    engine, _ = _engine(window=0)
+    for day in ("2026-01-05", "2026-01-06", "2026-01-05", "2026-01-07"):
+        await engine.ingest([_pushed(ObjectKind.CREATED, f"cam/{day}/c/000001/a.png")])
+    # 01-05 was pushed to again after 01-06, so 01-06 is the oldest.
+    assert list(engine._pushed) == [
+        ("loc", "cam", "2026-01-05"),
+        ("loc", "cam", "2026-01-07"),
+    ]

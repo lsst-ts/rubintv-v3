@@ -21,7 +21,7 @@
 
 """The EventStore — the single source of truth for indexed data.
 
-It consumes ``ObjectEvent``s (from any ``DataSource``), maintains the
+It consumes ``ObjectEvent``s (from a listing or a push source), maintains the
 per-``(location, camera)`` indexes the API reads, and publishes coarse
 ``StoreChange``s to the ``EventBus`` so listeners refetch/repush the right
 slice. Nothing else mutates the indexes.
@@ -279,8 +279,12 @@ class EventStore:
 
         Only CREATED does anything. Deletion is reconciliation's job (see
         :meth:`reconcile`) — a per-key REMOVED can't be applied safely on its
-        own, because within one diff batch a rename emits CREATED(new) before
-        REMOVED(old) and both name the same logical slot.
+        own. The index holds a slot's presence, not the file behind it, so
+        a rename (CREATED(new), REMOVED(old), both naming one slot) would
+        empty a slot that is still filled; and a notification that arrives
+        late or twice would remove an object written again since. A source
+        that reports removals gives them to ``PollEngine.ingest``, which
+        lists the date again and reconciles against that.
 
         Returns True if the index changed.
         """
@@ -317,9 +321,10 @@ class EventStore:
             # rewrite has to publish for an open report to follow the night.
             added = key not in idx.night_report_keys
             idx.night_report_keys.add(key)
-            if event.etag is None or idx.night_report_etags.get(key) == event.etag:
+            etag = event.etag
+            if etag is None or _same_etag(etag, idx.night_report_etags.get(key)):
                 return added
-            idx.night_report_etags[key] = event.etag
+            idx.night_report_etags[key] = etag
             return True
         if (md := parse_metadata(key)) is not None:
             # metadata.json content is fetched separately; the index keeps
@@ -331,7 +336,7 @@ class EventStore:
             self._calendar[loc_cam].add(md.day_obs)
             added = not idx.has_metadata
             idx.has_metadata = True
-            if event.etag is None or idx.metadata_etag == event.etag:
+            if event.etag is None or _same_etag(event.etag, idx.metadata_etag):
                 return added
             idx.metadata_etag = event.etag
             return True
@@ -552,6 +557,16 @@ class EventStore:
     def has_night_report(self, location: str, camera: str, date: str) -> bool:
         idx = self.date_index(location, camera, date)
         return bool(idx and idx.night_report_keys)
+
+
+def _same_etag(reported: str, held: str | None) -> bool:
+    """Whether an event's ETag is the one the index holds for the object.
+
+    The quotes are left out of the comparison: a listing gives an ETag in
+    them and a bucket notification gives it bare, and the two take turns on
+    the same object once a push source runs beside the listings.
+    """
+    return held is not None and reported.strip('"') == held.strip('"')
 
 
 @dataclass(frozen=True, slots=True)

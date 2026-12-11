@@ -21,11 +21,19 @@
 
 """Data sources: how objects arrive.
 
-``DataSource`` is the only thing that knows the ingestion mechanism. It
-emits normalised ``ObjectEvent``s; everything downstream is identical
-whether the source polls S3 or (future) consumes a Kafka topic.
+Objects reach the store as normalised ``ObjectEvent``s, by one of two
+routes, and nothing downstream of the store can tell which:
 
-``S3Poller`` implements the interface by listing a prefix and emitting a
+- A ``DataSource`` is listed. A listing says everything a prefix holds, so
+  the store can also drop what it leaves out. This is the route the poll
+  engine's loops take, and the only one built.
+- A push source (bucket notifications read off a Kafka topic, say) reports
+  objects as they are written and removed. It isn't a ``DataSource`` and
+  lists nothing: it hands its events to ``PollEngine.ingest``. A
+  ``DataSource`` is still needed beside it, to fill the index at startup,
+  to confirm a removal, and to catch what a lost notification would hide.
+
+``S3Poller`` implements ``DataSource`` by listing a prefix and emitting a
 ``CREATED`` per object found. It holds no state between scans: the store is
 idempotent (inserts are upserts into presence sets), so re-emitting
 unchanged keys is a no-op that publishes nothing, and deletion is handled
@@ -69,12 +77,12 @@ class TruncatedListingError(RuntimeError):
 
 
 class DataSource(Protocol):
-    """Emits object presence for a location under a key prefix.
+    """What the poll engine lists through: everything a location has under
+    a key prefix, and the dates a camera has.
 
-    ``scan`` is synchronous (it does blocking I/O); callers run it off the
-    event loop via ``asyncio.to_thread``. A future push-based source (Kafka)
-    would instead implement an async iterator, but the polling source is
-    inherently a blocking listing.
+    Both are synchronous (they do blocking I/O); the engine runs them off
+    the event loop via ``asyncio.to_thread``. Both answer in full or raise:
+    the engine reconciles the store against what they return.
     """
 
     def scan(self, location: str, prefix: str) -> ScanResult:

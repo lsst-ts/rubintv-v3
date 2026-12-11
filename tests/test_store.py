@@ -975,6 +975,25 @@ async def test_new_date_publishes_calendar_update_once() -> None:
         assert next(iter(bus._queues)).empty()  # noqa: SLF001
 
 
+async def test_an_etag_is_the_same_with_or_without_its_quotes() -> None:
+    # A listing gives an ETag in quotes and a bucket notification gives it
+    # bare. Told apart, every turn from one source to the other would pass
+    # for a rewrite and have each open page fetch the file again.
+    store = EventStore()
+    metadata = "lsstcam/2026-04-10/metadata.json"
+    report = "lsstcam/2026-04-10/night_report/summary_md.json"
+    await store.apply([created(metadata, etag='"m1"'), created(report, etag='"r1"')])
+    assert await store.apply([created(metadata, etag="m1")]) == set()
+    assert await store.apply([created(report, etag="r1")]) == set()
+    assert await store.apply([created(metadata, etag='"m1"')]) == set()
+    slice_ = {("local", "lsstcam", "2026-04-10")}
+    assert await store.apply([created(metadata, etag="m2")]) == slice_
+    assert await store.apply([created(report, etag="r2")]) == slice_
+    idx = store.date_index("local", "lsstcam", "2026-04-10")
+    assert idx is not None
+    assert idx.metadata_etag == "m2" and idx.night_report_etags == {report: "r2"}
+
+
 async def test_removed_events_are_left_to_reconciliation() -> None:
     # Within one diff a rename emits CREATED(new) then REMOVED(old) for the
     # same slot, so a REMOVED can't be applied on its own: apply ignores it
