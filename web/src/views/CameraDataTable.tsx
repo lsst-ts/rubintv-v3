@@ -483,11 +483,12 @@ function CameraDataTableInner({
 
   // Angled header labels are drawn in a measured overlay layer. Owning the hook
   // here keeps the reflow scoped to this component's own re-renders.
-  const { wrapRef, headRef, positions, tableWidth } = useAngledHeaders(true, [
-    columns,
-    density,
-    widthsKey,
-  ]);
+  // Measured again when the columns, their order or their widths change (the
+  // widths follow the density).
+  const { wrapRef, headRef, positions, tableWidth } = useAngledHeaders(
+    true,
+    `${columns.map((c) => c.key).join("\0")}\0${widthsKey}`,
+  );
 
   // Vertical-stripe parity by metadata-column order: every other metadata
   // column (the 2nd, 4th, …) is tinted via a striped <col> in the colgroup.

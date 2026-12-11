@@ -7,7 +7,14 @@
 // in the order they were checked (re-checking moves a column to the end).
 // Columns the user has never touched keep their config/data order at the front.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 function storageKey(location: string, camera: string): string {
   return `rubintv.columns.${location}.${camera}`;
@@ -82,11 +89,12 @@ export function useColumnPrefs(
   const key = storageKey(location, camera);
   const okey = orderKey(location, camera);
   // Memoize the lookup set so its identity is stable across renders (the array
-  // arrives fresh from the API payload each time).
+  // arrives fresh from the API payload each time): it is rebuilt from the
+  // array's contents, written out as a string, when those change.
+  const lockedKey = JSON.stringify(lockedColumns);
   const locked = useMemo(
-    () => new Set(lockedColumns),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [lockedColumns.join("\0")],
+    () => new Set(JSON.parse(lockedKey) as string[]),
+    [lockedKey],
   );
 
   // Whether the user has an explicit saved preference. Without one, the visible
@@ -114,13 +122,9 @@ export function useColumnPrefs(
   // and order — and its first toggle/drag would persist THAT data under the new
   // camera's key, corrupting it. Keyed on the storage keys so it fires exactly
   // when the camera (or location) changes.
-  const firstRun = useRef(true);
-  useEffect(() => {
-    if (firstRun.current) {
-      // The initializers already loaded the mount camera; don't redo it.
-      firstRun.current = false;
-      return;
-    }
+  // An effect event, so the reload reads the column lists as they are now
+  // without running again each time one of them changes.
+  const reload = useEffectEvent(() => {
     const savedHidden = readStringArray(key);
     hasSaved.current = savedHidden !== null;
     setHidden(
@@ -129,16 +133,33 @@ export function useColumnPrefs(
         : defaultHidden(all, defaults, locked),
     );
     setOrder(readStringArray(okey) ?? []);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+  const firstRun = useRef(true);
+  useEffect(() => {
+    if (firstRun.current) {
+      // The initializers already loaded the mount camera; don't redo it.
+      firstRun.current = false;
+      return;
+    }
+    reload();
   }, [key, okey]);
 
   // Until the user customises, keep hidden = (all − defaults) as both lists
   // settle (config + metadata arrive after mount).
+  // Both lists arrive as new arrays on every render, so the effect goes by
+  // their contents, written out as strings.
+  const allKey = JSON.stringify(all);
+  const defaultsKey = JSON.stringify(defaults);
   useEffect(() => {
     if (hasSaved.current) return;
-    setHidden(defaultHidden(all, defaults, locked));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all.join(""), defaults.join(""), locked]);
+    setHidden(
+      defaultHidden(
+        JSON.parse(allKey) as string[],
+        JSON.parse(defaultsKey) as string[],
+        locked,
+      ),
+    );
+  }, [allKey, defaultsKey, locked]);
 
   // Persist only once the user has actively changed something, so we never
   // freeze the auto-default into storage and stop tracking new default columns.

@@ -118,9 +118,9 @@ export function useLiveTopic(sub: Subscription | null): void {
   const { subscribe } = useLive();
   const key = sub ? JSON.stringify(sub) : null;
   useEffect(() => {
-    if (sub === null) return;
-    return subscribe(sub);
-    // key captures the meaningful identity of sub.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (key === null) return;
+    // Read back from the key, which is what says whether the subscription
+    // changed: callers pass a new object on every render.
+    return subscribe(JSON.parse(key) as Subscription);
   }, [key, subscribe]);
 }

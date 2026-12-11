@@ -29,11 +29,13 @@ function samePositions(
   return true;
 }
 
-// `deps` re-measures when the column set / widths change. `enabled` lets a
-// caller turn measurement off (e.g. a non-angled header style).
+// A change of `layoutKey` re-measures: the caller builds it from whatever
+// decides where the columns sit (which ones, in what order, how wide).
+// `enabled` lets a caller turn measurement off (e.g. a non-angled header
+// style).
 export function useAngledHeaders(
   enabled: boolean,
-  deps: unknown[],
+  layoutKey: string,
 ): AngledHeaders {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const headRef = useRef<HTMLTableSectionElement | null>(null);
@@ -86,8 +88,7 @@ export function useAngledHeaders(
       window.removeEventListener("resize", measure);
       wrap?.removeEventListener("scroll", measure);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, ...deps]);
+  }, [enabled, layoutKey]);
 
   return { wrapRef, headRef, positions, tableWidth };
 }

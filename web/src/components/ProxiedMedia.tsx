@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   type ComponentProps,
   type Ref,
@@ -61,15 +62,18 @@ export function ProxiedImg({
   // The connection is back: have another go at an image that isn't there.
   // One still loading, or a lazy one that hasn't begun, has its request
   // started over, which leaves a lazy one waiting to scroll into view.
-  useEffect(() => {
-    if (seenReconnects.current === reconnects) return;
-    seenReconnects.current = reconnects;
+  // An effect event, so that only a reconnect starts it: a new src starts
+  // over by itself.
+  const askAgain = useEffectEvent(() => {
     const img = el.current;
     if (!img) return;
     if (loaded.current === src || (img.complete && img.naturalWidth > 0)) return;
     img.src = src;
-    // Only a reconnect starts this; a new src starts over by itself.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => {
+    if (seenReconnects.current === reconnects) return;
+    seenReconnects.current = reconnects;
+    askAgain();
   }, [reconnects]);
 
   return (
@@ -103,9 +107,9 @@ export function ProxiedVideo({
   };
   // The src whose load failed, to try on a reconnect.
   const failed = useRef<string | null>(null);
-  useEffect(() => {
-    if (seenReconnects.current === reconnects) return;
-    seenReconnects.current = reconnects;
+  // An effect event, so that only a reconnect starts it: a new src loads
+  // by itself.
+  const loadAgain = useEffectEvent(() => {
     const video = el.current;
     if (!video) return;
     const stuck =
@@ -114,8 +118,11 @@ export function ProxiedVideo({
     if (failed.current !== src && !stuck) return;
     failed.current = null;
     video.load();
-    // Only a reconnect starts this; a new src loads by itself.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => {
+    if (seenReconnects.current === reconnects) return;
+    seenReconnects.current = reconnects;
+    loadAgain();
   }, [reconnects]);
   const handleError = (e: SyntheticEvent<HTMLVideoElement>) => {
     failed.current = src;

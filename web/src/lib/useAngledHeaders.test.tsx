@@ -48,7 +48,7 @@ function Probe({
 }) {
   const { wrapRef, headRef, positions, tableWidth } = useAngledHeaders(
     enabled,
-    [cols.join()],
+    cols.join(),
   );
   return (
     <div ref={wrapRef} data-wrap="">
