@@ -28,9 +28,8 @@ subscribe/unsubscribe frames, and drain its send queue concurrently.
 
 On (re)subscribe to a detectors or admin topic, the server immediately
 sends the current snapshot, so a freshly opened tab is correct without
-waiting for the next change. A camera topic is answered with the camera's
-list of dates, which the page ignores: camera views load over REST. So does
-the nightReport view, and that topic is sent nothing.
+waiting for the next change. A camera or nightReport topic is sent nothing
+on subscribe: those views load over REST.
 
 The other messages for a camera are hints, not data: they name what
 changed (a date's channel data, its metadata.json) and the client fetches
@@ -273,8 +272,8 @@ class WsService:
 
         The site-wide detectors and admin topics answer from their Redis-fed
         stores, so a freshly opened tab is correct without waiting for the
-        next change. A camera topic is sent the camera's list of dates from
-        the EventStore, which the page ignores (it loads over REST).
+        next change. The camera and nightReport topics have no snapshot:
+        their views load over REST and the topic only says when to refetch.
         """
         if req.topic == "detectors":
             self.manager.send_to(
@@ -293,17 +292,3 @@ class WsService:
                     data=self._site_payload("controlReadback"),
                 ),
             )
-            return
-        if req.topic != "camera" or req.camera is None:
-            # nightReport has no snapshot: its view loads over REST and the
-            # topic only signals when to refetch.
-            return
-        self.manager.send_to(
-            conn,
-            ServerMessage(
-                type="channelData",
-                location=req.location,
-                camera=req.camera,
-                data={"calendar": self._store.calendar(req.location, req.camera)},
-            ),
-        )
