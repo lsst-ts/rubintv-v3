@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 501 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 504 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -413,8 +413,9 @@ Safe to skim.
   `914c136`, `f329047`, `65c7485`, `f91afe2`, `a8da757`, `3e84f05`,
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
-  `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, and the commit that noted
-  the producer's side.
+  `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
+  `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, and the commit that noted
+  the way in for a push source.
 
 ---
 
@@ -1563,6 +1564,26 @@ page, start from `web/src/lib/pollStatus.ts`.
   and `test_a_location_without_its_aws_profile_costs_only_itself` in
   `tests/test_ops.py`. Left as it is: the location's pill reads "S3
   unreachable", as for an endpoint that is down; the log says which
+- `4c8236d` (later) Refuse a listing that stops short, and list a date
+  before dropping it. The same review read botocore's paginator and
+  found it stops on a page that gives no token for the next, even one
+  marked truncated, and that the sweep would then drop every date
+  after the cut and delete their cache slices. `_whole` in
+  `data/source.py` raises `TruncatedListingError` when a listing's
+  last page is marked truncated, for a prefix and for a camera's
+  dates alike; the loop that asked treats it as a failed listing. In
+  `_sweep_camera` a date the index holds that the listing of dates
+  left out is no longer dropped on that listing's word: it is listed
+  itself and dropped only when its own listing is empty, so a short
+  listing of dates, however it came about, costs nothing. A date left
+  out that still has objects is logged
+  (`poll.historical.dates_unlisted`). The review suggested refusing a
+  prune over some share of the dates; this needs no threshold and
+  can't leave dates that have really gone. The tests are the two
+  `refuses_a_listing_that_ends_truncated` in `tests/test_poller.py`
+  and the two after "a listing of dates that comes back short" in
+  `tests/test_poll_engine.py`, whose `FakePoller` gains dates with
+  nothing under them
 
 ### 66. A hung endpoint that holds only its own location's threads
 The same review timed a call on the interactive S3 client against an
@@ -1940,6 +1961,35 @@ replays each held topic" in `web/src/lib/ws.test.tsx`.
   three statements above the gate. `ci.yml` sets the statements gate
   to 98.5 on a deploy branch, by branch name, and leaves it 99
   elsewhere; the file is the same on every branch
+
+### 73. A way in for a push source
+The review's design assessment said listing is the only way objects
+reach the index, and that the `DataSource` protocol meant to let a
+Kafka source in was used by nothing. Bucket notifications are planned
+for the sites whose Ceph can send them. This commit adds what the
+engine and the store need to take them and builds no consumer:
+nothing calls `ingest` yet. Review `PollEngine.ingest` and
+`_reconcile_day` in `data/tasks.py`, then `_same_etag` in
+`data/store.py`.
+- `353d729` Give a push source a way into the index. `ingest` takes
+  `ObjectEvent`s: an object written is indexed and persisted at once.
+  An object removed has its date listed again and reconciled, and is
+  not removed on the notification's word, because the index holds a
+  slot and not the file in it (a rename would empty a filled slot)
+  and a notice may come late or twice; the review suggested a
+  `store.remove(key)`, which could do neither safely. Today and
+  yesterday are left to their loops. A listing that began before a
+  push added to its date is not reconciled against
+  (`poll.reconcile.deferred`): `_order` numbers listings and pushes
+  as they begin, and `_pushed` keeps the last push to each date. The
+  store compares ETags without their quotes, which a listing gives
+  and a notification doesn't. `PollEngine` takes a `DataSource`, the
+  listing side, where it took `S3Poller`, and the engine tests lose
+  21 `type: ignore` comments for it. The tests are those after "a
+  push source" in `tests/test_poll_engine.py` and
+  `test_an_etag_is_the_same_with_or_without_its_quotes` in
+  `tests/test_store.py`. Left for when a topic can be read: the
+  consumer, and a slower current-day loop for a location it covers
 
 ---
 
