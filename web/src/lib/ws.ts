@@ -190,9 +190,9 @@ export function useWebSocket(
       clearTimeout(silenceTimer);
       socketRef.current?.close();
     };
-    // send is stable (useCallback with no deps); url is the real dependency.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url]);
+    // send never changes (useCallback with no deps), so url alone decides
+    // when this runs again.
+  }, [url, send]);
 
   const subscribe = useCallback(
     (sub: Subscription) => {

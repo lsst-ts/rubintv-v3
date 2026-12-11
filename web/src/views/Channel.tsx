@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
@@ -426,11 +433,13 @@ function SeqChannel({ live }: { live: boolean }) {
   // behind it. The exception is the frame just stepped to: the <img> on the
   // page is sharing that download.
   const neighbours = useRef(new Map<string, HTMLImageElement>());
+  const prevSrc = prev !== null ? mediaFor(prev) : null;
+  const nextSrc = next !== null ? mediaFor(next) : null;
   useEffect(() => {
     const wanted =
       isVideo || catchingUp
         ? []
-        : [prev, next].filter((s) => s !== null).map(mediaFor);
+        : [prevSrc, nextSrc].filter((url) => url !== null);
     for (const [url, img] of neighbours.current) {
       if (url === src || wanted.includes(url)) continue;
       img.src = "";
@@ -442,8 +451,7 @@ function SeqChannel({ live }: { live: boolean }) {
       img.src = url;
       neighbours.current.set(url, img);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prev, next, isVideo, catchingUp, src]);
+  }, [prevSrc, nextSrc, isVideo, catchingUp, src]);
   useEffect(() => {
     const held = neighbours.current;
     return () => {
@@ -492,29 +500,32 @@ function SeqChannel({ live }: { live: boolean }) {
   // once the frame it has reached is drawn, so holding an arrow runs through
   // the night as fast as its frames arrive and no faster, rather than start
   // a download for every frame passed. Separate presses each step at once.
+  //
+  // An effect event, so the one listener reads where the arrows lead as of
+  // the latest render.
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (pageKeysPaused()) return;
+    const inMovie = document.activeElement instanceof HTMLVideoElement;
+    const to =
+      pressed(e, "prevChannel") && prevChan !== null
+        ? chanNavTo(prevChan)
+        : pressed(e, "nextChannel") && nextChan !== null
+          ? chanNavTo(nextChan)
+          : pressed(e, "prevExposure") && prev !== null && !inMovie
+            ? navTo(prev)
+            : pressed(e, "nextExposure") && next !== null && !inMovie
+              ? navTo(next)
+              : null;
+    if (to === null) return;
+    e.preventDefault();
+    if (e.repeat && !imgElRef.current?.complete) return;
+    navigate(to);
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (pageKeysPaused()) return;
-      const inMovie = document.activeElement instanceof HTMLVideoElement;
-      const to =
-        pressed(e, "prevChannel") && prevChan !== null
-          ? chanNavTo(prevChan)
-          : pressed(e, "nextChannel") && nextChan !== null
-            ? chanNavTo(nextChan)
-            : pressed(e, "prevExposure") && prev !== null && !inMovie
-              ? navTo(prev)
-              : pressed(e, "nextExposure") && next !== null && !inMovie
-                ? navTo(next)
-                : null;
-      if (to === null) return;
-      e.preventDefault();
-      if (e.repeat && !imgElRef.current?.complete) return;
-      navigate(to);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prev, next, prevChan, nextChan, date, seq]);
+    const listener = (e: KeyboardEvent) => onKey(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   // Sidebar rows for the displayed exposure. Mirror the table's conventions:
   //   * Drop object/array values — they're foldout-only in the table and have
