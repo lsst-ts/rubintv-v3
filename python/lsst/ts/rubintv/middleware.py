@@ -80,9 +80,9 @@ def response_bytes(headers: Headers) -> int | None:
 
     Read inside ``CompressionMiddleware`` (which wraps this one), so it is
     the uncompressed size, unless the handler sent the body compressed
-    itself (a whole metadata document, from its stored compressed copy). A
-    streamed body (the S3 proxy) is chunked, has no ``Content-Length``, and
-    reports ``None``.
+    itself (a whole metadata document, from its stored compressed copy). The
+    S3 proxy declares each object's length, so a streamed body has a size
+    too; a response that declares none (a 304) reports ``None``.
     """
     raw = headers.get("content-length")
     return int(raw) if raw is not None and raw.isdigit() else None

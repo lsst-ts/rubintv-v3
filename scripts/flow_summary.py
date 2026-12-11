@@ -162,8 +162,9 @@ def summarise(records: Iterable[dict[str, Any]]) -> str:
         f"  {'count':>6} {'p50':>8} {'p95':>8} {'max':>8} {'bytes':>10}  endpoint"
     )
     for name, row in sorted(http.items(), key=lambda kv: -kv[1].count):
-        # A streamed body (proxied object) has no Content-Length: say so
-        # rather than counting it as nothing.
+        # A body sent with no Content-Length (a proxied object, in logs from
+        # before the proxy declared one): say so rather than counting it as
+        # nothing.
         size_col = (
             f"{row.total_bytes:>10}" if row.extra < row.count else f"{'streamed':>10}"
         )

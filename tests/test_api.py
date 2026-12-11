@@ -938,6 +938,9 @@ def test_proxy_streams_object(seeded_client: TestClient) -> None:
     assert resp.status_code == 200
     assert resp.content == b"x"
     assert "Cache-Control" in resp.headers
+    # The object's length is declared, so a server won't end a body that
+    # stops short of it as if it were whole.
+    assert resp.headers["Content-Length"] == "1"
     # The download name is the canonical convention name regardless of the real
     # key, so saved files identify camera/channel/date/seq.
     assert (
@@ -1038,6 +1041,8 @@ def test_proxy_range_request_returns_partial_content(
     assert resp.status_code == 206
     assert resp.content == b"0123"
     assert resp.headers["Content-Range"] == "bytes 0-3/10"
+    # The length of the part, not of the object.
+    assert resp.headers["Content-Length"] == "4"
 
 
 class _BreakingBody:
@@ -1150,7 +1155,9 @@ def test_proxy_aborts_a_stream_it_cannot_resume_without_a_traceback(
     # than pass the 4 bytes off as the whole file. A TestClient can't show
     # that (test_ops checks the ASGI messages): before starlette 1.9 it
     # buffered the body and read an unfinished response back empty; from 1.9
-    # it streams the body, so it returns the 4 bytes that were sent.
+    # it streams the body, so it returns the 4 bytes that were sent. The
+    # headers had already promised all 10, so the 4 can't be taken for the
+    # whole file by anything that counts them.
     from botocore.exceptions import ClientError
 
     _seed_movie("000008", b"0123456789")
@@ -1163,6 +1170,7 @@ def test_proxy_aborts_a_stream_it_cannot_resume_without_a_traceback(
         f"{DATE}/000008/video.mp4"
     )
     assert resp.content in (b"", b"0123")
+    assert resp.headers["Content-Length"] == "10"
     assert len(calls) == 2
     assert broken[0].closed
 
@@ -1831,6 +1839,34 @@ def test_proxy_serves_an_svg_with_its_scripts_switched_off(
     png = seeded_client.get(f"{base}/elana_coverage.png")
     assert png.headers["Content-Type"] == "image/png"
     assert "Content-Security-Policy" not in png.headers
+
+
+def test_proxy_sends_a_gzipped_text_object_without_a_length(
+    seeded_client: TestClient,
+) -> None:
+    # A text type is gzipped as it streams, so its length on the wire isn't
+    # known when the headers go: it is the one kind of proxied object sent
+    # chunked. Asked for as it is, it carries the object's length like any
+    # other.
+    svg = b"<svg xmlns='http://www.w3.org/2000/svg'>" + b"<g/>" * 2000 + b"</svg>"
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.put_object(
+        Bucket=TEST_BUCKET,
+        Key=f"lsstcam/{DATE}/night_report/Coverage/big.svg",
+        Body=svg,
+    )
+    url = (
+        f"/api/locations/test/cameras/lsstcam/nightly-summary/{DATE}"
+        "/plot/Coverage/big.svg"
+    )
+    gzipped = seeded_client.get(url, headers={"Accept-Encoding": "gzip"})
+    assert gzipped.headers["Content-Encoding"] == "gzip"
+    assert "Content-Length" not in gzipped.headers
+    assert gzipped.content == svg
+    plain = seeded_client.get(url, headers={"Accept-Encoding": "identity"})
+    assert "Content-Encoding" not in plain.headers
+    assert plain.headers["Content-Length"] == str(len(svg))
+    assert plain.content == svg
 
 
 def test_proxy_treats_a_bare_404_from_s3_as_missing(

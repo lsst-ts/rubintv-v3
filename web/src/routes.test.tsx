@@ -455,30 +455,10 @@ test("per-day channel's date stepper walks the channel's nights in place", async
   expect(within(dialog).getByText("nights with a movie")).toBeDefined();
 });
 
-// AuxTel's monitor channel, whose image transfers are cut off after three
-// bytes for as long as the returned `link.broken` is left set.
-function stubCutShortMonitor() {
-  const link = { broken: true };
+// AuxTel's monitor channel, with two frames on 2026-04-10.
+function stubMonitor() {
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes("/channels/monitor/")) {
-      let sent = false;
-      const body = new ReadableStream<Uint8Array>({
-        pull(ctl) {
-          if (!sent) {
-            sent = true;
-            ctl.enqueue(new Uint8Array([1, 2, 3]));
-          } else if (link.broken) ctl.error(new TypeError("network error"));
-          else ctl.close();
-        },
-      });
-      return Promise.resolve({
-        ok: true,
-        status: 200,
-        headers: new Headers({ "content-type": "image/png" }),
-        body,
-      });
-    }
     let body: unknown = { ok: true };
     if (/\/cameras\/auxtel\/calendar$/.test(url)) {
       body = { dates: ["2026-04-10"] };
@@ -498,47 +478,27 @@ function stubCutShortMonitor() {
     }
     return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
   }) as unknown as typeof fetch;
-  return link;
 }
 
-test("a cut-short image keeps what arrived and the shell offers a reload", async () => {
-  // The <img> fails (the proxy aborted the transfer); ProxiedImg fetches the
-  // URL, gets three bytes before the connection drops, shows them, and the
-  // topbar raises its notice — which navigating away clears.
-  stubCutShortMonitor();
-  const { router } = renderAt("/local/auxtel/monitor?seq=252&date=2026-04-10");
-  const img = await screen.findByRole("img", { name: /monitor 252/ });
-  expect(screen.queryByRole("button", { name: /Download interrupted/ })).toBeNull();
-  fireEvent.error(img);
-  expect(
-    await screen.findByRole("button", { name: /Download interrupted · Reload/ }),
-  ).toBeDefined();
-  expect(img.getAttribute("src")).toMatch(/^blob:/);
-
-  // The notice belongs to the page it was raised on.
-  await act(() => router.navigate("/local/auxtel/monitor?seq=251&date=2026-04-10"));
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: /Download interrupted/ })).toBeNull(),
-  );
-});
-
-test("a cut-short image is fetched again once the tab's connection is back", async () => {
+test("a failed image is asked for again once the tab's connection is back", async () => {
+  // The viewer's image sits inside the shell's live connection: after its
+  // own retry has failed too, a reconnect has the browser request it again
+  // (by assigning the same address to the element's src).
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    const link = stubCutShortMonitor();
+    stubMonitor();
     renderAt("/local/auxtel/monitor?seq=252&date=2026-04-10");
     act(() => openLiveSockets());
     const img = await screen.findByRole("img", { name: /monitor 252/ });
+    const asked = vi.fn();
+    Object.defineProperty(img, "src", { set: asked, configurable: true });
     fireEvent.error(img);
-    await screen.findByRole("button", { name: /Download interrupted/ });
-    const partial = img.getAttribute("src");
+    fireEvent.error(img);
+    expect(asked).toHaveBeenCalledTimes(1);
 
-    // The whole image replaces the part, and the offer to reload goes.
-    link.broken = false;
     reconnectLive();
-    await waitFor(() => expect(img.getAttribute("src")).not.toBe(partial));
-    expect(img.getAttribute("src")).toMatch(/^blob:/);
-    expect(screen.queryByRole("button", { name: /Download interrupted/ })).toBeNull();
+    expect(asked).toHaveBeenCalledTimes(2);
+    expect(String(asked.mock.calls[1][0])).toContain("/channels/monitor/2026-04-10/");
   } finally {
     vi.useRealTimers();
   }

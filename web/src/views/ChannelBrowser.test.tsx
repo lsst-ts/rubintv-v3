@@ -271,6 +271,8 @@ test("a broken card image stops showing as loading", async () => {
   const img = await screen.findByRole("img", { name: /witness latest/ });
   // No extension info: png. The card asks for the frame's thumbnail.
   expect(img.getAttribute("src")).toContain("/000001/thumb/image.png");
+  // Its load fails, and so does the one retry.
+  fireEvent.error(img);
   fireEvent.error(img);
   await waitFor(() =>
     expect(screen.queryByRole("status", { name: "Loading image" })).toBeNull(),

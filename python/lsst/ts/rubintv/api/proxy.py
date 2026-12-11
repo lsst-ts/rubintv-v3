@@ -350,6 +350,15 @@ def _stream_object(
     header S3 ignored — e.g. a syntactically-odd range on a full-body reply —
     must be a plain 200, not a 206 with no ``Content-Range`` (which is
     protocol-invalid and breaks range-aware clients).
+
+    ``Content-Length`` is S3's own count for what it is sending (the range's,
+    for a 206), so the server and the browser both know how long the body
+    must be: a stream that stops short can't be finished as if it were whole
+    (the server refuses to end it and closes the connection), whatever sits
+    between the handler and the socket. A text type that
+    ``CompressionMiddleware`` gzips as it streams goes out chunked instead,
+    its length not known in advance; there ``_iter_body`` raising is what
+    leaves the response unfinished.
     """
     media_type = _media_type_for(obj, key)
     disposition = "attachment" if media_type == _DOWNLOAD_ONLY else "inline"
@@ -357,6 +366,7 @@ def _stream_object(
         "Cache-Control": _CACHE_CONTROL,
         "ETag": obj.get("ETag", ""),
         "Accept-Ranges": "bytes",
+        "Content-Length": str(obj["ContentLength"]),
         "Content-Disposition": f'{disposition}; filename="{download_name}"',
         "X-Content-Type-Options": "nosniff",
     }
