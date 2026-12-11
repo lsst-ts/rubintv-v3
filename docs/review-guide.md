@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 517 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 522 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -415,8 +415,8 @@ Safe to skim.
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
   `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`,
-  `ff50460`, `97e1897`, `b290ce8`, `2e1e860`, and the commit that noted
-  the required site.
+  `ff50460`, `97e1897`, `b290ce8`, `2e1e860`, `16ee94f`, and the commit
+  that noted the leftovers removed.
 
 ---
 
@@ -2202,6 +2202,82 @@ here change what a deployment does, so read the entry's last paragraph.
   `test_a_site_that_names_its_admins_admits_only_them` in
   `tests/test_api.py`, which replaces group 72's test of the wildcard
   with the setting at its default
+
+### 80. Leftovers removed, and ten lint suppressions
+The review's design assessment listed, as residue: per-location control
+endpoints that only write to memory, a WebSocket snapshot the page
+ignores, and 11 `exhaustive-deps` suppressions (13 by now). The first
+two commits delete; read their diffs for anything still wanted. The
+third changes what lint can check and nothing it enforces. The fourth
+is the one to read closely: `web/src/views/Channel.tsx` (the arrow keys
+and the preload), `web/src/lib/columns.ts` and
+`web/src/lib/useAngledHeaders.ts` with its caller in
+`CameraDataTable.tsx`.
+- `7a70c64` Remove the per-location control endpoints.
+  `GET` and `POST /api/locations/{location}/admin/controls` were a
+  placeholder from group 1's REST API: an in-memory store per
+  location, to be backed by Redis later. Redis readback then went
+  under one site-wide key, and the Admin page of group 8 was built on
+  site-wide endpoints (`/api/admin/controls`,
+  `/api/admin/controls/set`). The per-location `POST` wrote to a slot
+  only its own `GET` read, and no page called either. Both are gone,
+  with `require_admin`, which only the `POST` used, and the
+  `admin.control.set_local` log event. `ControlStore` keeps its
+  location argument, which now only ever sees `"*"`. `openapi.json`
+  and the generated types lose the two operations; the operator guide
+  and the log guide lose their mentions. The tests: three per-location
+  tests and the direct test of `require_admin` are deleted (the
+  site-wide gate has its own, `test_site_admin_gate_rejects_unlisted_user`
+  and those around it in `tests/test_api.py`), and three tests that
+  used the `GET` as an example of a sync route use
+  `/api/admin/controls`
+- `a4bf932` Send nothing when a page subscribes to a camera topic. A
+  camera subscription was answered with a `channelData` message
+  carrying the camera's whole list of dates and no date. The page acts
+  on `channelData` only when it names a date (`applyLiveMessage` in
+  `web/src/lib/liveQuery.ts`), so the message was built and sent for
+  every camera page opened and on every reconnect, and dropped. The
+  detectors and admin topics keep their snapshots, which their pages
+  read. Review `_send_snapshot` in `ws/handler.py`. Ten tests in
+  `tests/test_ws.py` waited on that frame as proof the subscription
+  was registered; `_subscribe_camera` there subscribes to the admin
+  topic straight after and waits for its snapshot instead, since
+  frames are handled in order. The new test is
+  `test_ws_camera_topic_signals_without_a_snapshot`
+- `f53c867` Move the React hooks lint plugin to 7.1.
+  `eslint-plugin-react-hooks` 5.2 doesn't know `useEffectEvent` (React
+  19.2); 7.1's dependency rule accepts an effect event and refuses one
+  listed as a dependency. From version 6 the plugin's recommended
+  preset also turns on the React Compiler's checks, which report 19
+  errors here, 13 of them a state update made in an effect. So
+  `web/eslint.config.js` names the two rules that were on before,
+  `rules-of-hooks` and `exhaustive-deps`, and what lint enforces is
+  unchanged. Those 19 are the review's "components that synchronise
+  state through effects", now with a line each, and are not addressed
+- `1e50308` Remove ten exhaustive-deps suppressions. Ten of the 13 are
+  rewritten so the rule passes. Effect events: the reconnect retries in
+  `ProxiedImg` and `ProxiedVideo`, and the reload of column preferences
+  when the camera changes, so each effect runs for what it lists and
+  reads the rest as of the latest render. Content keys:
+  `useColumnPrefs` keys its locked set and default columns by the lists
+  written out as JSON and reads them back from that (one old key was
+  joined with a control character typed into the source), and
+  `useLiveTopic` reads its subscription back from its key. The socket's
+  connect effect lists `send`, which never changes. Three change when
+  something runs. The channel view's arrow keys are an effect event
+  behind one listener, attached once, where a listener was removed and
+  added on every step. Its preload of the frames either side goes by
+  their URLs, not their seq numbers. `useAngledHeaders` takes one
+  string to re-measure by where it took a list of dependencies, and
+  the camera table builds it from the column keys and widths, so a new
+  array of the same columns no longer measures again. Left suppressed:
+  the live-follow effect of group 64 in `Channel.tsx`, whose missing
+  dependencies are what keep it from running on every load, and the
+  two effects in `CameraTable.tsx` that copy the Seq.No filter to and
+  from the address. No test changes but the hook's own
+  (`useAngledHeaders.test.tsx` passes a string); the existing tests of
+  the arrow keys, the preload, the retries and the column preferences
+  cover the rewrites
 
 ---
 
