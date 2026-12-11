@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createQueryClient, currentDayObs } from "../lib/queryClient";
+import { createQueryClient } from "../lib/queryClient";
+import { currentDayObs } from "../lib/liveDay";
 import { DISCONNECT_GRACE_MS, LiveProvider } from "../lib/LiveContext";
 import {
   liveSockets,

@@ -3,7 +3,8 @@ import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { queryKeys } from "./liveQuery";
-import { STALE, currentDayObs, staleTimeForDate } from "./queryClient";
+import { STALE, staleTimeForDate } from "./queryClient";
+import { useLiveDay } from "./liveDay";
 import type { CalendarOut, CameraOut } from "./types";
 
 // Derives the app-shell's navigation state from the router + real backend data,
@@ -117,8 +118,8 @@ export interface ShellNav {
   // titles of those channels: the exposure picker marks them, so a night's
   // movie can be found from the Table (whose per-day strip links to it).
   perDayMarks: Record<string, string[]>;
-  // Whether `date` is the current observing day (UTC−12 rule); tints the chip.
-  isCurrentDayObs: boolean;
+  // Whether `date` is the live day (lib/liveDay): its data is still arriving.
+  isLiveDay: boolean;
   // Whether `date` has a Nightly Summary; false until its payload lands, and
   // for a camera whose config offers none.
   hasNightReport: boolean;
@@ -261,10 +262,11 @@ export function useShellNav(): ShellNav {
       : null;
   const newerDate = dateIdx > 0 ? pickerDates[dateIdx - 1] : null;
 
-  // Whether the viewed date is the live observing day (UTC−12 rollover). This
-  // is the same distinction the Table and Channels views draw: "newest date
-  // with data" can still be an old night when observing has paused.
-  const isCurrentDayObs = date !== "" && date === currentDayObs();
+  // Whether the viewed date is the live day (see lib/liveDay). Not the same
+  // as its being the newest date with data, which can still be an old night
+  // when observing has paused.
+  const liveDay = useLiveDay();
+  const isLiveDay = date === liveDay;
 
   // Whether the date in view has a Nightly Summary, which gates its tab. Read
   // from the date payload the Table and Channels views fetch (React Query
@@ -310,7 +312,7 @@ export function useShellNav(): ShellNav {
     pickerDates,
     perDayChannel,
     perDayMarks,
-    isCurrentDayObs,
+    isLiveDay,
     hasNightReport,
     olderDate,
     newerDate,

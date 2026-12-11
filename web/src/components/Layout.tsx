@@ -435,7 +435,6 @@ export function Layout() {
                         // A movie picker's days are all movie nights already.
                         perDay={perDayTitle ? undefined : nav.perDayMarks}
                         value={nav.date}
-                        isCurrentDayObs={nav.isCurrentDayObs}
                         connected={!disconnected}
                         onChange={applyDate}
                       />
@@ -454,9 +453,9 @@ export function Layout() {
                       </button>
                     </span>
                   )}
-                  {/* Only the current day is polled every second, so only
+                  {/* Only the live day is polled every second, so only
                       its data has a time it is "as of". */}
-                  {showDatePicker && nav.isCurrentDayObs && (
+                  {showDatePicker && nav.isLiveDay && (
                     <DataAsOf location={location} />
                   )}
                   {banner && (

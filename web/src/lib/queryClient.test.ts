@@ -1,34 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { currentDayObs, staleTimeForDate } from "./queryClient";
-
-// The tests below are only a check off UTC: on it, a day read from the
-// local clock by mistake is the right one. vite.config.ts puts the run in
-// Chile unless TZ names another zone; this fails if that stops taking
-// effect, or if the run is put back on UTC.
-test("the tests run off UTC, where a slip into local time shows", () => {
-  expect(new Date("2026-01-15T12:00:00Z").getTimezoneOffset()).not.toBe(0);
-});
-
-// The observing day rolls at noon UTC (mirrors the server's
-// rubintv/data/dayobs.py). These pin the boundary so the client and server
-// can't drift.
-describe("currentDayObs", () => {
-  test("just before noon UTC is still the previous observing day", () => {
-    expect(currentDayObs(new Date("2026-06-26T11:59:00Z"))).toBe("2026-06-25");
-  });
-
-  test("at noon UTC the observing day rolls over", () => {
-    expect(currentDayObs(new Date("2026-06-26T12:00:00Z"))).toBe("2026-06-26");
-  });
-
-  test("evening UTC stays on the rolled-over day", () => {
-    expect(currentDayObs(new Date("2026-06-26T23:30:00Z"))).toBe("2026-06-26");
-  });
-
-  test("just after midnight UTC is still that observing day", () => {
-    expect(currentDayObs(new Date("2026-06-27T00:30:00Z"))).toBe("2026-06-26");
-  });
-});
+import { currentDayObs } from "./liveDay";
+import { staleTimeForDate } from "./queryClient";
 
 // staleTime is keyed by how many OBSERVING-days ago the date is; the boundary
 // must line up with day_obs (noon-UTC), not calendar-UTC midnight.

@@ -1,6 +1,14 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { DatePicker } from "./DatePicker";
 
+// Put the clock in the observing night of `day` (20:00 UTC on it), which
+// makes that day the live day. Only Date is faked; timers run as usual.
+function tonightIs(day: string) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(`${day}T20:00:00Z`));
+}
+afterEach(() => vi.useRealTimers());
+
 function open(props: Partial<Parameters<typeof DatePicker>[0]> = {}) {
   localStorage.clear();
   render(
@@ -203,13 +211,13 @@ test("alternating year stripe distinguishes adjacent years", () => {
 });
 
 test("trigger chip is tinted live when the date is the current day_obs", () => {
+  tonightIs("2026-04-10");
   render(
     <DatePicker
       dates={["2026-04-10"]}
       counts={{ "2026-04-10": 5 }}
       maxSeq={{}}
       value="2026-04-10"
-      isCurrentDayObs
       onChange={() => {}}
     />,
   );
@@ -220,13 +228,14 @@ test("trigger chip is tinted live when the date is the current day_obs", () => {
 });
 
 test("trigger chip is tinted historical when the date isn't the current day_obs", () => {
+  // The night after: the newest date with data, but no longer the live day.
+  tonightIs("2026-04-11");
   render(
     <DatePicker
       dates={["2026-04-10"]}
       counts={{ "2026-04-10": 5 }}
       maxSeq={{}}
       value="2026-04-10"
-      isCurrentDayObs={false}
       onChange={() => {}}
     />,
   );
@@ -237,6 +246,7 @@ test("trigger chip is tinted historical when the date isn't the current day_obs"
 });
 
 test("the current day doesn't read as live while the tab's connection is down", () => {
+  tonightIs("2026-04-10");
   const chip = (movies: boolean) => {
     const { unmount } = render(
       <DatePicker
@@ -245,7 +255,6 @@ test("the current day doesn't read as live while the tab's connection is down", 
         maxSeq={{}}
         movies={movies}
         value="2026-04-10"
-        isCurrentDayObs
         connected={false}
         onChange={() => {}}
       />,
@@ -447,10 +456,10 @@ test("a heatmap with no dates says so", () => {
 });
 
 test("a movie picker's chip explains its live or past tint", () => {
+  tonightIs("2026-04-10");
   const { unmount } = render(
     <DatePicker
       movies
-      isCurrentDayObs
       dates={["2026-04-10"]}
       counts={{}}
       maxSeq={{}}
@@ -462,6 +471,7 @@ test("a movie picker's chip explains its live or past tint", () => {
     "Movie for the current observing night.",
   );
   unmount();
+  tonightIs("2026-04-11");
   render(
     <DatePicker
       movies
@@ -521,5 +531,27 @@ describe("across the noon-UTC day rollover", () => {
     act(() => vi.advanceTimersByTime(60_000));
     expect(cell().tagName).toBe("BUTTON");
     expect(cell().className).toContain("today");
+  });
+
+  test("the chip stops calling the day that has ended live", () => {
+    // The same clock that moves the calendar's today on moves the chip: one
+    // definition of the live day, so the two can't disagree.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-10T11:59:30Z"));
+    render(
+      <DatePicker
+        dates={["2026-04-09"]}
+        counts={{}}
+        maxSeq={{}}
+        value="2026-04-09"
+        onChange={() => {}}
+      />,
+    );
+    const chip = screen.getByRole("button", { name: /2026-04-09/ });
+    expect(chip.className).toContain("is-live-day");
+
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(chip.className).toContain("is-past-day");
+    expect(chip.className).not.toContain("is-live-day");
   });
 });

@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { queryKeys } from "../lib/liveQuery";
-import { STALE, staleTimeForDate, currentDayObs } from "../lib/queryClient";
+import { STALE, staleTimeForDate } from "../lib/queryClient";
+import { useLiveDay } from "../lib/liveDay";
 import { useLive, useLiveTopic } from "../lib/LiveContext";
 import { usePageTitle } from "../lib/usePageTitle";
 import { DatePicker } from "../components/DatePicker";
@@ -45,11 +46,17 @@ export function AllSky() {
     staleTime: STALE.calendar,
   });
   const date = params.get("date") ?? calendar?.dates[0] ?? "";
-  // The newest date with data is the live one; everything else is historical.
-  const isCurrent = date !== "" && date === calendar?.dates[0];
-  // Whether the viewed date is the live observing day (UTC−12 rollover) — the
-  // same rule the table/Channels chips use. Tints the date picker chip.
-  const isCurrentDayObs = date !== "" && date === currentDayObs();
+  // The newest night with data is laid out as the night in progress: its
+  // latest still, and its movie so far. Every older night is historical, and
+  // shows its final movie. That choice is by newest, not by the live day: the
+  // final movie is only made after the noon-UTC rollover, so a view that
+  // turned historical at the rollover would ask for one that isn't there yet.
+  const isNewest = date !== "" && date === calendar?.dates[0];
+  // Whether the view may call itself live is the live day's to say (see
+  // lib/liveDay), as it is for the date chip: the newest night isn't live
+  // once the observing day has moved on from it.
+  const liveDay = useLiveDay();
+  const isLiveDay = date === liveDay;
   usePageTitle(cameraInfo?.title ?? camera, date);
 
   // Live updates for this camera, so channelData for today lands live.
@@ -80,7 +87,7 @@ export function AllSky() {
 
   const tiles = useMemo<Tile[]>(() => {
     // Wait for the calendar too: until it says which date is newest,
-    // isCurrent reads false, so a link to today would briefly render it as
+    // isNewest reads false, so a link to today would briefly render it as
     // historical and request a "final" movie that doesn't exist yet.
     if (!cameraInfo || !calendar) return [];
 
@@ -89,7 +96,7 @@ export function AllSky() {
 
       // Historical: movie channels resolve to the "final" sentinel directly,
       // bypassing the (possibly incomplete) index. Stills are skipped.
-      if (!isCurrent) {
+      if (!isNewest) {
         if (!isVideo) return [];
         return [
           {
@@ -135,7 +142,7 @@ export function AllSky() {
     calendar,
     payload,
     videoChannels,
-    isCurrent,
+    isNewest,
     location,
     camera,
     date,
@@ -152,7 +159,6 @@ export function AllSky() {
           movies
           title={cameraInfo?.title ?? camera}
           value={date}
-          isCurrentDayObs={isCurrentDayObs}
           connected={!disconnected}
           // Merge with the existing params (as Layout's applyDate does):
           // replacing them wholesale would drop unrelated ones, e.g.
@@ -166,26 +172,31 @@ export function AllSky() {
           }
         />
         <span style={{ flex: 1 }} />
-        {isCurrent ? (
-          disconnected ? (
-            <span
-              className="tag stalled"
-              title="This tab has lost its live connection to the server, so this view is not following new data."
-            >
-              disconnected
-            </span>
-          ) : (
-            <span className="tag live">live</span>
-          )
-        ) : (
+        {!isNewest ? (
           <span className="tag">historical · {date}</span>
+        ) : !isLiveDay ? (
+          <span
+            className="tag"
+            title="The newest night with imagery. Nothing has arrived yet for the current observing night."
+          >
+            latest · {date}
+          </span>
+        ) : disconnected ? (
+          <span
+            className="tag stalled"
+            title="This tab has lost its live connection to the server, so this view is not following new data."
+          >
+            disconnected
+          </span>
+        ) : (
+          <span className="tag live">live</span>
         )}
       </div>
 
       {/* Historical: --fit sizes the lone movie to the stage's height. The
-          current day's pair fill their columns' width and may scroll. */}
+          newest night's pair fill their columns' width and may scroll. */}
       <div
-        className={`media-stage live-view-media${isCurrent ? "" : " media-stage--fit"}`}
+        className={`media-stage live-view-media${isNewest ? "" : " media-stage--fit"}`}
       >
         {calendar && tiles.length === 0 && date !== "" && (
           <p className="skeleton">No imagery yet for {date}.</p>
@@ -196,7 +207,7 @@ export function AllSky() {
           <div key={t.channel} className="media-cell">
             <figure className="media-col live-view-item">
               <figcaption className="media-head">
-                {isCurrent ? (
+                {isNewest ? (
                   <>
                     <span className="amh-title">{t.title}</span>
                     <span className="amh-end">

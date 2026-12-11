@@ -3,9 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { queryKeys } from "../lib/liveQuery";
-import { STALE, cameraDataState } from "../lib/queryClient";
+import { STALE } from "../lib/queryClient";
+import { cameraDataState, useLiveDay } from "../lib/liveDay";
 import { useReconnects } from "../lib/LiveContext";
-import { useNow } from "../lib/lastPoll";
 import { usePageTitle } from "../lib/usePageTitle";
 import { ProxiedImg } from "../components/ProxiedMedia";
 import { BrandHero } from "../components/BrandHero";
@@ -116,10 +116,10 @@ export function Location() {
     staleTime: STALE.locationCards,
     refetchInterval: REFRESH_MS,
   });
-  // "live" is a comparison with the current observing day, which moves on at
-  // noon UTC whether or not the cameras' data has: re-read the clock so the
-  // labels turn at the rollover instead of at the next change in the data.
-  const now = new Date(useNow(REFRESH_MS));
+  // "live" is a comparison with the live day, which moves on at noon UTC
+  // whether or not the cameras' data has: the hook follows it, so the labels
+  // turn at the rollover instead of at the next change in the data.
+  const liveDay = useLiveDay();
   usePageTitle(data?.title ?? location);
   // Already fetched by the shell and the route guard, so this reads the cache.
   const { data: locations } = useQuery({
@@ -157,7 +157,7 @@ export function Location() {
           <div className="cam-group-h">{group.label}</div>
           <div className="cam-grid">
             {group.cameras.map((cam) => {
-              const state = cameraDataState(cam.online, cam.latest_date, now);
+              const state = cameraDataState(cam.online, cam.latest_date, liveDay);
               const offline = state === "offline";
               const statusLabel = STATUS_LABEL[state] ?? "—";
               const statusClass = STATUS_CLASS[state] ?? "";

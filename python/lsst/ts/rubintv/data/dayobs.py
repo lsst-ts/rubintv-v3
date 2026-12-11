@@ -23,6 +23,9 @@
 
 The observatory rolls the date at noon UTC (the "observing day" runs noon
 UTC to noon UTC), implemented as a UTC-12 offset.
+
+The SPA works out the same day from the browser's clock, in
+``web/src/lib/liveDay.ts``; the two must agree.
 """
 
 from __future__ import annotations
