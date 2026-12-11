@@ -14,9 +14,9 @@ export function NotFound() {
   const { location, camera, channel } = useParams();
   usePageTitle("Not found");
 
-  // Name the missing thing as precisely as the URL allows. The deepest param
-  // present is the one that failed validation — the shallower ones were
-  // checked first and passed.
+  // Name the deepest param in the URL. That is the one that failed when the
+  // shallower ones are valid; the guard doesn't say which level failed, so a
+  // bad location under a camera URL is reported as a missing camera.
   const what = channel
     ? { kind: "channel", name: channel }
     : camera
@@ -25,8 +25,9 @@ export function NotFound() {
         ? { kind: "location", name: location }
         : null;
 
-  // Where "back" goes: up one level to the page that does exist. A bad channel
-  // falls back to its camera, a bad camera to its location, anything else Home.
+  // Where "back" goes: up one level. A bad channel falls back to its camera,
+  // a bad camera to its location, anything else Home. (When it was a
+  // shallower param that failed, that page is itself a 404.)
   const backTo = channel
     ? `/${location}/${camera}`
     : camera

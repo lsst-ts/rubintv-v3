@@ -27,7 +27,8 @@ seam that keeps the data path from knowing a WebSocket exists.
 
 Delivery is best-effort and isolated: a slow or failing subscriber must not
 block the publisher or other subscribers, so each subscriber owns a bounded
-queue and is fed via its own task.
+queue, which ``publish`` fills without waiting. A change that finds a queue
+full is dropped for that subscriber and logged.
 """
 
 from __future__ import annotations

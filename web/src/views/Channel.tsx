@@ -312,8 +312,9 @@ function SeqChannel({ live }: { live: boolean }) {
   // but the <img> keeps painting the previously decoded frame until the new one
   // loads — so the header/seq label can describe an image that isn't on screen
   // yet. Track whether the current src has finished loading and overlay a
-  // spinner while it hasn't, so the swap is unmistakable. Live mode already
-  // latches the displayed seq to a decoded frame, so it needs no spinner.
+  // spinner while it hasn't, so the swap is unmistakable. The spinner applies
+  // in live mode too, but there later frames are decoded before they are shown,
+  // so it is seen only on the first frame (or for an instant on a swap).
   const [imgLoaded, setImgLoaded] = useState(false);
   // Reset to "loading" whenever the source changes; an already-cached image
   // will complete near-instantly (handled below) so the spinner won't flash.

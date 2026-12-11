@@ -49,13 +49,14 @@ class CameraSummary(BaseModel):
     title: str
     online: bool
     logo: str | None = None
-    """Logo image filename (served from the SPA under ``/logos/``), shown as a
-    full-bleed background on the location camera buttons."""
+    """Logo image filename from the config. The frontend doesn't draw it:
+    the location's camera cards show ``primary_image``."""
     text_colour: str | None = None
-    """CSS colour for the button title, so it stays legible over the logo photo
-    (some logos are dark, some light). ``None`` falls back to the theme ink."""
+    """CSS colour the config gives for a title over the logo. Not read by
+    the frontend."""
     text_shadow: bool = False
-    """Whether to drop a shadow behind the button title (for busy photos)."""
+    """Whether the config asks for a shadow behind a title over the logo.
+    Not read by the frontend."""
     latest_date: str | None = None
     """Most recent observing day with data (YYYY-MM-DD), or None if the camera
     has no data yet. The client compares it to the current day_obs to show a
@@ -157,18 +158,21 @@ class PerDayOut(BaseModel):
 
 
 class DatePayload(BaseModel):
-    """Everything needed to render a camera table for one date."""
+    """What the index holds for one camera and date: the channel data
+    behind a camera table. The table's metadata is fetched separately."""
 
     date: str
     channels: dict[str, list[SeqNum]]
-    """channel -> sorted seq_nums present (the structured-data index)."""
+    """channel -> seq_nums present (the structured-data index), in string
+    order (1, 10, 2), not numeric."""
     extensions: dict[str, ExtInfoOut]
     per_day: dict[str, PerDayOut]
     """channel -> the per-day artifact's seq segment and file extension.
 
     The rest of the object's key is ``{camera}/{date}/{channel}/``, which the
-    client already has, and the proxy resolves the filename by listing that
-    prefix — so this is all the index needs to carry.
+    client already has. The proxy finds the file from that, the seq and the
+    extension: at the conventional name, else by listing the seq directory.
+    So this is all the index needs to carry.
     """
     has_night_report: bool
     # Metadata is deliberately NOT bundled here. It is a large, slow,
@@ -284,9 +288,9 @@ class AdminStatusOut(BaseModel):
     witness_detector_key: str
     is_admin: bool
     """Whether the requesting user is a site admin (``X-Auth-Request-User`` vs
-    the deployment's ``admin_users`` list). The frontend uses this to hide
-    admin-only controls; the endpoints themselves stay server-gated
-    regardless."""
+    the deployment's ``admin_users`` list). The Admin page uses this to
+    disable its controls and say why; the endpoints themselves stay
+    server-gated regardless."""
     user: str | None
     """The login the request arrived with (``X-Auth-Request-User``), or
     ``None`` when no login reached the app. The Admin page shows it, so a

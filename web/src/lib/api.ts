@@ -66,8 +66,8 @@ export const api = {
 
   // Deployment bootstrap: the site the backend pod runs under
   // (RAPID_ANALYSIS_LOCATION — "summit", "usdf-k8s", "local"…). Distinct from
-  // the viewed location; drives
-  // the header's processing banner and non-prod flag.
+  // the viewed location; drives the header's non-prod notice (the processing
+  // banner goes by the viewed location, see lib/links).
   config: () => getJson<{ site: string }>("/config"),
 
   // Mounted sub-app paths (e.g. "/rubintv/ddv"), reported by the backend so the
@@ -75,8 +75,9 @@ export const api = {
   subapps: () => getJson<{ mounted: string[] }>("/subapps"),
 
   status: () => getJson<StatusResponse>("/health/status"),
-  // Disk cache locations and sizes (stats every cached file, so the Status
-  // page alone fetches it).
+  // Disk cache locations, sizes and troubles. It asks the cache volume (the
+  // sizes are re-measured every few minutes), so the Status page alone
+  // fetches it.
   cacheUsage: () => getJson<CacheUsageResponse>("/health/cache"),
 
   location: (loc: string) => getJson<LocationOut>(`/locations/${enc(loc)}`),
@@ -111,8 +112,8 @@ export const api = {
       `/locations/${enc(loc)}/cameras/${enc(cam)}/nightly-summary/${enc(date)}`,
     ),
 
-  // Site-wide control readback + admin menus + detector streams. These are
-  // deployment-wide (their config is not nested under a location).
+  // Site-wide control readback and admin menus. These are deployment-wide
+  // (their config is not nested under a location).
   siteControls: () => getJson<ControlsOut>("/admin/controls"),
 
   adminMenus: () => getJson<AdminMenusOut>("/admin/menus"),
@@ -157,7 +158,8 @@ export const api = {
 
   // The preview-sized JPEG of the frame at `src` (a mediaUrl or a
   // primaryImageUrl): the same URL with `thumb/` before the filename. The
-  // server shrinks each frame once and keeps it in memory; one it can't
+  // server shrinks a frame on request and keeps each channel's newest in
+  // memory; one it can't
   // shrink redirects to the full frame, and a movie has no thumbnail (404).
   thumbUrl: (src: string): string => src.replace(/\/([^/]*)$/, "/thumb/$1"),
 
@@ -182,9 +184,10 @@ export const api = {
 
   // Build a proxied media URL for a per-day artifact. Per-day objects live at
   // `{camera}/{date}/{channel}/{seq}/{filename}.{ext}`, where seq is a word
-  // sentinel like "final". The proxy resolves the actual object by listing
-  // that prefix, so the filename here is only a download-name suggestion —
-  // the extension makes saved files open in the right application.
+  // sentinel like "final". The proxy tries the conventional key for this
+  // extension and lists the prefix if that misses, so only the extension here
+  // matters: the server names the download itself, from camera, channel, date
+  // and seq.
   perDayMediaUrl: (
     loc: string,
     cam: string,

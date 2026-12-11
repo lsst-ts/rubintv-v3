@@ -23,11 +23,11 @@
 
 - ``/api/health/live`` — process is up (liveness).
 - ``/api/health/ready`` — the data layer has loaded enough to serve
-  traffic (readiness). Phase 1 reports ready once the app is assembled;
-  Phase 2 gates this on the first completed poll.
+  traffic (readiness): every location's first current-day poll has
+  ended, whether or not it reached its bucket.
 
-Plus ``/status`` (scan progress, polled by every page) and ``/cache`` (disk
-cache usage, for the Status page alone).
+Plus ``/status`` (scan progress, polled by every camera page and the Status
+page) and ``/cache`` (disk cache usage, for the Status page alone).
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ class LocationStatus(BaseModel):
     s3_healthy: bool
     """Whether the location's last current-day poll cycle reached S3."""
     s3_slow: bool
-    """Whether its last successful cycle was unusually slow."""
+    """Whether its last cycle succeeded but was unusually slow."""
     s3_last_cycle_seconds: float
     """Wall-clock seconds of its last successful cycle; 0.0 before one."""
     poll_stalled: bool
@@ -101,7 +101,9 @@ class LocationStatus(BaseModel):
     """Seconds, when this was answered, since one of its cycles last
     succeeded; ``None`` before one has."""
     historical_loading: bool
-    """True while its back-catalogue is still being scanned."""
+    """True until its first full sweep of the back-catalogue completes,
+    and again from an admin flush until that sweep does. The 12-hourly
+    sweeps don't set it."""
 
 
 class RedisStatus(BaseModel):
@@ -126,17 +128,18 @@ class RedisStatus(BaseModel):
 class StatusResponse(BaseModel):
     ready: bool
     cache_enabled: bool
-    """Whether a disk cache is configured. When false, every restart reloads
-    all history from S3 — the frontend surfaces this as a misconfiguration."""
+    """Whether the disk cache is in use: a cache dir is set and could be
+    created. When false, every restart reloads all history from S3 — the
+    frontend surfaces this as a misconfiguration."""
     warm_start: bool
     """Whether a cached snapshot populated the calendar at boot. When true,
     an in-progress scan is a refresh (older dates already showing); when
     false it is a cold load (older dates appear only as the sweep finds
     them)."""
     historical_loading: bool
-    """True while any location's back-catalogue is still being scanned; the
-    frontend shows a non-blocking 'still loading' affordance rather than an
-    error."""
+    """True while any location's first full sweep (or the one after an
+    admin flush) is still running; the frontend shows a non-blocking 'still
+    loading' affordance rather than an error."""
     s3_healthy: bool
     """Whether every location's last current-day poll cycle reached S3.
     False means some bucket endpoint was unreachable (e.g. a connect
@@ -144,15 +147,14 @@ class StatusResponse(BaseModel):
     indicator. This and the five fields around it sum ``locations`` for a
     page with no location in view: the worst of each."""
     s3_slow: bool
-    """Whether any location's last successful poll cycle was unusually slow.
-    True warns of a degrading link before it fails outright; the frontend
+    """Whether any location's last poll cycle succeeded but was unusually
+    slow. True warns of a degrading link before it fails outright; the frontend
     shows an amber 'S3 slow' warning. Ignored when s3_healthy is false."""
     s3_last_cycle_seconds: float
     """Wall-clock seconds of the longest of the locations' last successful
-    current-day poll cycles. The frontend shows this in the 'S3 slow'
-    tooltip and the status view so the actual latency is visible (and can
-    be watched trending toward the slow threshold). 0.0 before the first
-    cycle completes."""
+    current-day poll cycles. The frontend shows it in the 'S3 slow' tooltip
+    of a pill with no location in view; the Status page's cards show each
+    location's own. 0.0 before the first cycle completes."""
     poll_stalled: bool
     """Whether any location's current-day poll cycle now running has
     overrun, so its live poll has stopped. The three ``s3_`` fields describe
@@ -310,10 +312,10 @@ async def app_status(state: AppState = Depends(get_app_state)) -> StatusResponse
 async def cache_usage(state: AppState = Depends(get_app_state)) -> CacheUsageResponse:
     """Disk cache locations, sizes and troubles, for the Status page.
 
-    Separate from ``/status`` because every page polls that one, and this
-    asks the volume. The check of it is waited on for only so long, and the
-    sizes, which take a stat of every cached file (thousands on the PVC),
-    are measured every few minutes (see ``CacheInspector``).
+    Separate from ``/status`` because every camera page polls that one, and
+    this asks the volume. The check of it is waited on for only so long,
+    and the sizes, which take a stat of every cached file (thousands on the
+    PVC), are measured every few minutes (see ``CacheInspector``).
     """
     root = state.settings.cache_dir
     if not state.cache_enabled or root is None:
@@ -331,8 +333,8 @@ async def cache_usage(state: AppState = Depends(get_app_state)) -> CacheUsageRes
     report = None
     stalled = state.cache_write_stalled_seconds()
     if stalled is not None:
-        # The scans are already waiting on this volume; don't queue a check
-        # behind their write.
+        # A write to this volume has not returned, and the scans have
+        # stopped waiting for it; don't queue a check behind it.
         silent = f"A write has not returned for {stalled:.0f} s"
     else:
         inspector = state.cache_inspector

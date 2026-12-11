@@ -23,12 +23,12 @@
 
 Three decoupled pieces (see the design doc, Phase 2):
 
-- :mod:`rubintv.data.source` — ``DataSource`` emits ``ObjectEvent``s
+- :mod:`lsst.ts.rubintv.data.source` — ``DataSource`` emits ``ObjectEvent``s
   (how objects arrive: by listing now; a push source later, through
   ``PollEngine.ingest``).
-- :mod:`rubintv.data.store` — ``EventStore`` indexes them (the single
+- :mod:`lsst.ts.rubintv.data.store` — ``EventStore`` indexes them (the single
   source of truth the API reads).
-- :mod:`rubintv.data.bus` — ``EventBus`` fans ``StoreChange``s out to
-  listeners (WebSocket, cache invalidation) without the store knowing who
-  is listening.
+- :mod:`lsst.ts.rubintv.data.bus` — ``EventBus`` fans ``StoreChange``s out
+  to listeners (the WebSocket handler is the only one) without the store
+  knowing who is listening.
 """

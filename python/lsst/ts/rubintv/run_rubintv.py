@@ -22,9 +22,9 @@
 """Console entry point: ``run_rubintv``.
 
 Installed as a script by ``pyproject.toml``'s ``[project.scripts]`` and invoked
-by the conda package, EUPS, and ``start-daemon.sh`` in the container — the same
-launch path V2 uses, so deployment tooling needs no per-environment special
-casing.
+by the conda package, EUPS, and ``scripts/start.sh`` in the container (V2's
+``start-daemon.sh``) — the same launch path V2 uses, so deployment tooling
+needs no per-environment special casing.
 """
 
 from __future__ import annotations

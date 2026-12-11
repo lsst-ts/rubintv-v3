@@ -152,8 +152,8 @@ export function Admin() {
           {/* Deployed images show the setuptools-scm version without its
               local part (`+g<sha>`, plus `.d<date>` if dirty), which only
               repeats the sha beside it: `0.1.dev400+g9dff062da` reads
-              `v0.1.dev400 · 9dff062`. A local checkout shows just the sha
-              and date. */}
+              `v0.1.dev400 · 9dff062 · <commit date>`. A local checkout
+              shows just the sha and date. */}
           {status
             ? status.is_release
               ? `v${status.version.split("+")[0]} · ${status.git_sha} · ${status.commit_date}`

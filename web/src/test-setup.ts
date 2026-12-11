@@ -31,8 +31,8 @@ globalThis.AbortController =
   nodeAbort.constructor as typeof AbortController;
 globalThis.AbortSignal = nodeAbort.signal.constructor as typeof AbortSignal;
 
-// Vitest setup. Stub WebSocket so components that open the per-tab socket
-// (e.g. ConnectionStatus) don't try a real network connection in jsdom.
+// Vitest setup. Stub WebSocket so the per-tab socket LiveProvider opens
+// doesn't try a real network connection in jsdom.
 //
 // By default the stub stays quiet — it never fires `onopen`, matching the
 // prior behaviour every existing test was written against (a socket that

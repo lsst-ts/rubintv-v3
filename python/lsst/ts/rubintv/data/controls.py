@@ -19,12 +19,15 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Admin control values (readback).
+"""What Redis last said: control values (readback) and cluster status.
 
-A minimal in-memory store of control key -> value, per location. Phase 4
-replaces this with a Redis-backed implementation that also receives live
-``_READBACK`` updates; the interface stays the same so the API and admin
-gating don't change.
+In-memory stores, and nothing here talks to Redis. The Redis readers
+(``redis_inputs``) fill them, site-wide control values under the ``"*"``
+location. The WebSocket handler reads both and the admin API reads the
+control values; its per-location ``POST`` also writes one, under that
+location's name, which never reaches Redis. ``RedisLink``
+says whether Redis is being read at all, so a page can tell a current
+picture from one left over from before an outage.
 """
 
 from __future__ import annotations
@@ -99,8 +102,9 @@ class DetectorStore:
          "numWorkers": 8,                              # worker_count entry
          "text": {"queueA": "3", ...}}                 # text_status entries
 
-    Populated by the Redis stream reader; read by the WS handler when answering
-    a ``detectors`` subscription snapshot.
+    Populated by the Redis stream reader; read by the WS handler for the
+    snapshot that answers a ``detectors`` subscription and for every
+    ``detectorStatus`` message after it.
 
     The producer writes a set only when it changes, so each payload is kept
     with the time it was written (from its stream entry id): a set that has

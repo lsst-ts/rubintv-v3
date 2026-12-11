@@ -24,7 +24,8 @@
 All tasks list through the same ``DataSource``, so they share one code path
 and differ only in *what* they scan and *how often*:
 
-- current-day poller: today's prefixes, fast loop (~1s)
+- current-day poller: today's prefixes, over and over, with
+  ``poll_interval`` (1s) of sleep after each cycle
 - previous-day poller: yesterday's prefixes every ``previous_day_refresh``
   (2 min), for what lands after rollover (final movies, analysis catching
   up, metadata rewrites)
@@ -36,20 +37,23 @@ and differ only in *what* they scan and *how often*:
   keeps the event loop are a camera-day's worth whatever the bucket's size
 - on-demand scan: one camera-date, for a request that hits an unindexed date
 
-Each location has its own three loops. A location whose endpoint is down,
-slow or hung fails, slows or stalls its own cycles and passes and no other
-location's: the rest keep their cadence, load their history and report
-themselves healthy, and the app is ready once every location's first
-current-day cycle has ended, whichever way.
+Each location has loops of its own (three, or two with the previous-day
+refresh off). A location whose endpoint is down, slow or hung fails, slows
+or stalls its own cycles and passes and no other location's: the rest keep
+their cadence, load their history and report themselves healthy, and the
+app is ready once every location's first current-day cycle has ended,
+whichever way, or been found stalled.
 
-A day is reconciled by one loop. Reconciling drops whatever a listing
+A day is listed by one loop at a time. Reconciling drops whatever a listing
 didn't see, so a slower loop's older listing of a day would drop what a
 faster loop had indexed since: the historical scanner leaves today to the
-current-day poller and yesterday to the previous-day poller.
+current-day poller and yesterday to the previous-day poller. The exceptions
+are the current-day loop's last listing of the old day at rollover, and an
+on-demand scan, which may list any day but today.
 
 Day rollover (UTC-12) is detected by the current-day loops and published
-as a ``dayChange``, once, by the first to notice, so clients reset their
-live views.
+as a ``dayChange``, once, by the first to notice, so clients refetch their
+calendars (the SPA takes the live day itself from its own clock).
 
 A push source (bucket notifications) is not one of these tasks and none is
 built. What it would report goes to ``PollEngine.ingest``: objects written
@@ -78,23 +82,26 @@ head-during-list (shared)      4.6         —
 head-during-list (separate)    4.2         —
 ============================== =========== ===========
 
-Conclusions encoded in this module:
+What this module takes from that:
 
-- Parallel-across-locations is the right shape — it gets cycle time
-  down ~20%, and a fresh client per worker is ~5× *slower* (boto3
-  session cold-start dominates), so the location-shared client model
-  is correct.
+- One client per location, shared by all its listings: a fresh client
+  per worker is ~5× *slower* (boto3 session cold-start dominates).
+- Listing prefixes in parallel on a shared client cut the cycle ~20%.
+  The module doesn't take that: a location's cameras are listed one
+  after another, and only locations run side by side, each on loops
+  and a client of its own.
 - The S3 endpoint serialises beyond ~4 concurrent requests; going
   past that buys nothing. Every location is polled at once regardless,
-  which is fine — typical deployments have ~4 locations.
+  which is fine: USDF has four locations and the other sites one.
 - ``head_object`` is unaffected by concurrent listings on the same or
   a separate client (~4ms either way) on-network, so the separate
   poller client added for laptop-dev contention is essentially free
   insurance on the pod.
-- The floor is upstream-bound: ~660ms per cycle is the minimum the
-  endpoint will allow, so the current-day ``poll_interval_seconds=1.0``
-  is already close to the upstream limit. Lowering it further has
-  diminishing returns until cycle time itself drops.
+- The table's figures are whole prefixes with all their pages, not a
+  floor per request: a cycle's time goes with the day's key count. On
+  the usdf-dev pod (2026-12-02) eight cameras took 0.06 s with their
+  prefixes empty and 0.94 s at about 7,400 keys. The current-day
+  ``poll_interval_seconds=1.0`` is sleep on top of that.
 """
 
 from __future__ import annotations
@@ -116,7 +123,8 @@ from lsst.ts.rubintv.logging import get_logger
 
 log = get_logger(__name__)
 
-# Called after the first full current-day scan completes, to flip readiness.
+# Called once every location's first current-day cycle has ended (failed
+# counts) or been found stalled, to flip readiness.
 ReadyCallback = Callable[[], None]
 
 # Per-(location, camera) key, mirroring the store's index keying.
@@ -124,14 +132,16 @@ LocCam = tuple[str, str]
 
 # A current-day cycle slower than this (wall-clock seconds) is flagged as
 # degraded. A healthy USDF cycle is ~0.8s (see the latency table above), so
-# this is well clear of normal jitter while still well under the 5-10s the
-# poller client now waits before a hung connection raises outright.
+# this is well clear of normal jitter while still under the 10-20s the
+# poller client takes to raise on an endpoint that is down or silent (5s to
+# connect, 10s a read, two attempts).
 SLOW_CYCLE_SECONDS = 5.0
 
 # A current-day cycle still running after this long is reported as stalled.
 # A cycle that can't reach S3 fails inside the poller client's timeouts
-# (about 20s) and reads as unreachable, so only one parked on something with
-# no timeout of its own gets this far.
+# (about 20s) and reads as unreachable, so what gets this far is a cycle
+# parked on something with no timeout of its own, or one whose listings each
+# answer inside the timeouts but add up to more than this.
 STALLED_CYCLE_SECONDS = 60.0
 
 # How often the watchdog looks for a stalled cycle. The cycle can't log its
@@ -149,7 +159,7 @@ CACHE_WAIT_SECONDS = 5.0
 CACHE_REWRITE_WAIT_SECONDS = 60.0
 
 # Ceiling on concurrent on-demand (deep-link) date scans. Deep-link backfill is
-# reachable from any authenticated request, so this caps its S3 fan-out well
+# reachable from any authenticated request, so this caps its S3 fan-out just
 # below the ~4-worker endpoint ceiling to keep the live poller responsive.
 _ON_DEMAND_MAX_CONCURRENCY = 3
 
@@ -205,8 +215,9 @@ class LocationPoll:
     first one ends, so the frontend's 'S3 unreachable' alert waits for a
     cycle that throws (e.g. a botocore ConnectTimeout to the endpoint)."""
     slow: bool = False
-    """Whether the last successful cycle was unusually slow: a degrading
-    link shows as an amber 'S3 slow' ahead of the red 'unreachable'."""
+    """Whether the last cycle succeeded but was unusually slow (a failed
+    cycle clears it): a degrading link shows as an amber 'S3 slow' ahead of
+    the red 'unreachable'."""
     last_cycle_seconds: float = 0.0
     """Wall-clock seconds of the last successful cycle, so the status view
     can show the latency and not just slow or not. 0.0 until one completes;
@@ -373,7 +384,9 @@ class PollEngine:
             for loc in models.locations
             for cam in loc.cameras
         }
-        # Each location's polling, written only by that location's loops.
+        # Each location's polling. Its own loops write it, but for the
+        # watchdog (``stall_logged``, ``polled``) and ``trigger_rescan``
+        # (``rescan``).
         self._polls: dict[str, LocationPoll] = {
             loc.name: LocationPoll() for loc in models.locations
         }
@@ -407,9 +420,10 @@ class PollEngine:
 
     @property
     def historical_loading(self) -> bool:
-        """True until every location's first full historical scan completes.
-        The frontend shows a non-blocking 'historical still loading'
-        affordance while set."""
+        """True until every location's first full historical scan completes,
+        and again from a rescan until that one does. The frontend shows its
+        non-blocking loading pill by this on a page with no location in
+        view; a location's or camera's page goes by its own flag."""
         return any(poll.historical_loading for poll in self._polls.values())
 
     @property
@@ -419,7 +433,8 @@ class PollEngine:
 
     @property
     def s3_slow(self) -> bool:
-        """Whether any location's last successful cycle was unusually slow."""
+        """Whether any location's last cycle succeeded but was unusually
+        slow."""
         return any(poll.slow for poll in self._polls.values())
 
     @property
@@ -436,9 +451,9 @@ class PollEngine:
         return any(self._stalled(poll) for poll in self._polls.values())
 
     def last_poll_age_seconds(self) -> float | None:
-        """Seconds since the location furthest behind last finished a
-        current-day cycle: how far behind the bucket today's index may be.
-        ``None`` until one has."""
+        """Seconds since a current-day cycle last succeeded, for the
+        location furthest behind among those that have had one: how far
+        behind the bucket today's index may be. ``None`` until any has."""
         ages = [
             age
             for poll in self._polls.values()
@@ -643,7 +658,7 @@ class PollEngine:
             return
         log.info("day.rollover", from_=self._current_day, to=day)
         self._current_day = day
-        # Notify each camera so live views reset to the new day.
+        # Notify each camera's pages, which refetch their calendar.
         for location in self._models.locations:
             for camera in location.cameras:
                 self._store.bus.publish(
@@ -947,9 +962,10 @@ class PollEngine:
         that loop had just indexed. Nor is yesterday while the previous-day
         loop is on, for the same reason.
 
-        ``warm`` pre-fetches recent metadata afterwards; only the cold start
-        wants that — the periodic pass would otherwise re-download today's
-        file per camera every tick.
+        ``warm`` pre-fetches recent metadata afterwards. The recent phase
+        that opens each round (startup, every 12h, a rescan) asks for it;
+        the periodic pass between rounds doesn't, or it would fetch the
+        newest dates' files again per camera every tick.
         """
         loc, cam = location.name, camera.name
         days = recent_day_obs(self._recent_window_days)

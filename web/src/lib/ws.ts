@@ -36,14 +36,6 @@ const MAX_BACKOFF_MS = 10_000;
 // margin, so one late frame doesn't cost a reconnect.
 export const SILENCE_LIMIT_MS = 45_000;
 
-/**
- * Manage this tab's single WebSocket connection.
- *
- * Returns the connection status, a `subscribe` function (which sends a
- * subscribe frame and re-sends it after any reconnect), an `onMessage`
- * registrar, and `retryNow`, which starts the retry a lost connection is
- * waiting to make.
- */
 export interface WebSocketOptions {
   // Called when a socket opens after one was lost: a reconnect following a
   // drop, or the first connect of a tab if its earlier tries failed (it was
@@ -55,6 +47,14 @@ export interface WebSocketOptions {
   onReconnect?: () => void;
 }
 
+/**
+ * Manage this tab's single WebSocket connection.
+ *
+ * Returns the connection status, a `subscribe` function (which sends a
+ * subscribe frame and re-sends it after any reconnect), an `onMessage`
+ * registrar, and `retryNow`, which starts the retry a lost connection is
+ * waiting to make.
+ */
 export function useWebSocket(
   url = `${BASE}/ws`,
   { onReconnect }: WebSocketOptions = {},
@@ -62,8 +62,8 @@ export function useWebSocket(
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const socketRef = useRef<WebSocket | null>(null);
   // Keyed by the serialised subscription, refcounted: several consumers can
-  // subscribe to an identical topic (e.g. CameraTable and AllSky for the same
-  // camera/date), and the server must only see one subscribe/unsubscribe pair
+  // subscribe to an identical topic (e.g. CameraTable and the AllSky it hands
+  // a live-view camera to, for the same camera), and the server must only see one subscribe/unsubscribe pair
   // for the lot — otherwise the first consumer's cleanup would kill the
   // survivors' stream.
   const subscriptionsRef = useRef<

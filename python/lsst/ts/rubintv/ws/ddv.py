@@ -53,9 +53,10 @@ from lsst.ts.rubintv.logging import get_logger
 
 log = get_logger(__name__)
 
-# Workers send this sentinel instead of a result when their client vanished
-# mid-job (part of the v2 wire contract); it frees the worker but is never
-# relayed.
+# A worker message with this text frees the worker and is never relayed, as
+# in v2. It stands for a client that vanished mid-job. The analysis
+# service's own code uses it only inside its mock server, as that server's
+# note to itself, so a real worker may never send it.
 _CLIENT_GONE = "Client disconnected"
 
 # Cap the pending-job backlog, in jobs and in bytes. The client endpoint is
@@ -217,8 +218,10 @@ class DdvBridge:
         """Drop queued jobs until the backlog is within both caps.
 
         Each job dropped is the oldest one of whichever client has the
-        most bytes waiting. A client that floods the queue so loses its
-        own jobs, and can't push out the few that others have waiting.
+        most bytes waiting, whichever cap was passed. A client that floods
+        the queue with large jobs so loses its own. One that floods it
+        with many small ones can still push out another client's larger
+        job: it is the count that is over, and the bytes that pick.
         """
         while self._queue:
             held: dict[str, int] = {}
@@ -245,8 +248,8 @@ class DdvBridge:
         """Hand queued jobs, oldest first, to idle workers.
 
         Picking a worker and marking it busy happen in one step, with no
-        ``await`` between them. Calls to this overlap (a job arrives while
-        another is being sent, or while a result is being relayed), and
+        ``await`` between them. Calls to this overlap (a job arrives, or a
+        worker replies, while another job is still being sent), and
         that step is what stops two of them giving the same worker a job
         each: the second job's reply would then go to the wrong client,
         and so would every reply after it.
@@ -313,8 +316,8 @@ class DdvBridge:
         if self._workers.pop(worker.conn_id, None) is None:
             return  # already dropped (a failed send, then its handler's exit)
         if worker.busy:
-            # The in-flight job is lost (its message isn't retained); the
-            # client, if still connected, will retry at the protocol level.
+            # The in-flight job is lost (its message isn't retained) and
+            # its client is told nothing: the request times out there.
             log.warning(
                 "ddv.worker.lost_job",
                 worker_id=worker.conn_id,

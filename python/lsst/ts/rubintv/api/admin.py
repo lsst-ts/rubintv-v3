@@ -19,13 +19,20 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Admin control endpoints (Redis-backed in Phase 4).
+"""Admin control endpoints.
 
-For now controls are held in an in-memory placeholder so the API shape and
-the admin-gating are in place; Phase 4 swaps the backing store for Redis
-and wires live readback. Writes are gated on the per-location admin user
-list. The authenticated user arrives in ``X-Auth-Request-User``, which
-Gafaelfawr's ingress sets from the login session.
+The site-wide actions (``/admin/controls/set`` and those after it) write to
+Redis, all but ``/admin/flush-historical``, which clears the disk cache and
+the in-memory index. What Redis then holds comes back through the Redis
+readers, which keep the in-memory ``ControlStore`` up to date; the ``GET``
+endpoints here answer from that store. The per-location
+``POST .../admin/controls`` writes to that store alone: it reaches nothing
+outside this process, and the page doesn't call it.
+
+Writes are gated on the admin user list: a location's own for the
+per-location write, any location's for the site-wide actions. The
+authenticated user arrives in ``X-Auth-Request-User``, which Gafaelfawr's
+ingress sets from the login session.
 """
 
 from __future__ import annotations
@@ -98,9 +105,11 @@ def require_admin(
 ) -> str:
     """Ensure the caller is an admin for this location.
 
-    ``"*"`` in ``admin_users`` means *any authenticated user*. This is the
-    convention used by open deployments (base/tucson/local) where there is
-    no per-user gating. An empty header is no user.
+    ``"*"`` in ``admin_users`` means *any authenticated user*: the config's
+    convention for open deployments (base/tucson/local), where there is no
+    per-user gating. It only gets this far when
+    ``RUBINTV_ALLOW_ADMIN_WILDCARD`` is set; otherwise the loader takes it
+    out of the list. An empty header is no user.
     """
     user = x_auth_request_user or None
     if user is not None and (
@@ -239,8 +248,9 @@ def allowed_control_keys(state: AppState) -> set[str]:
     The admin menu keys, the witness-detector key, the head-node reset key,
     and the per-set cluster reset keys derived from the ``redis_detectors``
     status keys (the same derivation ``restart_workers`` uses). With the
-    default settings they all sit under ``RUBINTV_CONTROL_``; listing them
-    keeps an overridden key writable.
+    default settings and ``CLUSTER_STATUS_`` detector keys they all sit
+    under ``RUBINTV_CONTROL_``; listing them keeps an overridden key
+    writable. A detector key without that prefix is its own reset key.
     """
     keys = {menu.key for menu in state.models.admin_redis_menus}
     keys.add(state.settings.witness_detector_key)

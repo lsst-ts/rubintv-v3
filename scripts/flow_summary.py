@@ -28,8 +28,8 @@ Reads JSON-lines log output (a file, or stdin) produced with
 - ``http.request``: count, p50/p95/max duration and total bytes, grouped
   by method and path (dates and numbers in the path are normalised so
   every ``/dates/2026-10-07`` folds into one row);
-- ``ws.frame.sent``: frames and bytes per message type, and per-connection
-  totals from ``ws.disconnect``;
+- ``ws.frame.sent``: frames and bytes per message type, and the frames
+  and bytes of every closed connection, summed, from ``ws.disconnect``;
 - ``poll.current.heartbeat``: the current-day cycles each one sums, their
   mean and longest cycle time, and the keys last listed, over every
   location's poll (a heartbeat comes every 60 cycles, so a session shorter
@@ -122,7 +122,7 @@ def summarise(records: Iterable[dict[str, Any]]) -> str:
             row.count += 1
             row.values.append(float(r.get("duration_ms") or 0))
             if r.get("bytes") is None:
-                row.extra += 1  # streamed without Content-Length
+                row.extra += 1  # no Content-Length: a 304 (see below)
             else:
                 row.total_bytes += int(r["bytes"])
         elif event == "ws.frame.sent":
@@ -162,9 +162,11 @@ def summarise(records: Iterable[dict[str, Any]]) -> str:
         f"  {'count':>6} {'p50':>8} {'p95':>8} {'max':>8} {'bytes':>10}  endpoint"
     )
     for name, row in sorted(http.items(), key=lambda kv: -kv[1].count):
-        # A body sent with no Content-Length (a proxied object, in logs from
-        # before the proxy declared one): say so rather than counting it as
-        # nothing.
+        # No request in the row declared a length. Today that means every
+        # one was answered 304 (nothing sent; an empty body logs 0, not
+        # null). In logs from before the proxy declared its objects'
+        # lengths it is a proxied object, streamed. Say so rather than
+        # counting it as nothing.
         size_col = (
             f"{row.total_bytes:>10}" if row.extra < row.count else f"{'streamed':>10}"
         )

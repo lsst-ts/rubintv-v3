@@ -77,7 +77,7 @@
           "health"
         ],
         "summary": "Cache Usage",
-        "description": "Disk cache locations, sizes and troubles, for the Status page.\n\nSeparate from ``/status`` because every page polls that one, and this\nasks the volume. The check of it is waited on for only so long, and the\nsizes, which take a stat of every cached file (thousands on the PVC),\nare measured every few minutes (see ``CacheInspector``).",
+        "description": "Disk cache locations, sizes and troubles, for the Status page.\n\nSeparate from ``/status`` because every camera page polls that one, and\nthis asks the volume. The check of it is waited on for only so long,\nand the sizes, which take a stat of every cached file (thousands on the\nPVC), are measured every few minutes (see ``CacheInspector``).",
         "operationId": "cache_usage_api_health_cache_get",
         "responses": {
           "200": {
@@ -1513,7 +1513,7 @@
           "config"
         ],
         "summary": "App Config",
-        "description": "Deployment bootstrap the SPA reads at startup.\n\n``site`` is the deployment site name (``RAPID_ANALYSIS_LOCATION``:\n``summit``, ``usdf-k8s``, ``local`` \u2026). The frontend uses it to label\nthe header \u2014 which processing banner to show and whether to flag a\nnon-prod instance \u2014 since where the *pod* runs is distinct from which\nlocation's bucket is being viewed.",
+        "description": "Deployment bootstrap the SPA reads at startup.\n\n``site`` is the deployment site name (``RAPID_ANALYSIS_LOCATION``:\n``summit``, ``usdf-k8s``, ``local`` \u2026). The frontend uses it for the\nheader's non-prod notice: a ``local``, ``gha`` or ``test`` site is\nflagged whatever the instance env says. The processing banner goes\nby the location in view, not by this.",
         "operationId": "app_config_api_config_get",
         "responses": {
           "200": {
@@ -2332,7 +2332,7 @@
           "has_night_report"
         ],
         "title": "DatePayload",
-        "description": "Everything needed to render a camera table for one date."
+        "description": "What the index holds for one camera and date: the channel data\nbehind a camera table. The table's metadata is fetched separately."
       },
       "DetectorOut": {
         "properties": {

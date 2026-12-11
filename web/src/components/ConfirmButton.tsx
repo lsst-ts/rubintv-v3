@@ -3,8 +3,8 @@ import { useState } from "react";
 // A button that requires a second click to confirm before firing — used for
 // destructive admin actions (flush cache, flush redis, reset head node). The
 // confirm step is inline (no modal) so it works in any context and is easy to
-// test; the button text changes to a "Confirm" prompt and reverts on cancel or
-// after a short timeout.
+// test; the button is replaced by a confirm button and a Cancel button, and
+// comes back on Cancel, on Escape, or once the action has run.
 export function ConfirmButton({
   label,
   confirmLabel = "Confirm?",

@@ -31,7 +31,7 @@ What it measures
 ----------------
 For a chosen (profile, endpoint, bucket, list of prefixes), each strategy
 runs ``--samples`` times; per-call wall-clock latencies are collected and
-summarised (min / p50 / p95 / max / mean).
+summarised (min / p50 / p95 / max), with min / p50 / max of whole cycles.
 
 Strategies
 ----------
@@ -41,8 +41,8 @@ Strategies
   (one new session/client each call) to isolate HTTP-pool effects.
 - ``parallel-N-shared``: list all prefixes concurrently using ``N``
   worker threads sharing one boto3 client.
-- ``parallel-N-per-prefix``: same parallelism, but each worker has its
-  own boto3 client.
+- ``parallel-N-per-worker``: same parallelism, but every call builds a
+  fresh boto3 client (none is shared, and none is kept by a worker).
 - ``head-during-list``: a baseline ``head_object`` (e.g. for
   ``metadata.json``) issued while a ``list_objects_v2`` is running,
   measuring how the listing starves the head. Once with a shared client,
@@ -52,8 +52,8 @@ Strategies
 
 Output
 ------
-Plain text table to stdout — one row per strategy with min/p50/p95/max
-ms.
+Plain text table to stdout — one row per strategy, with min/p50/p95/max
+of its calls and min/p50/max of its whole cycles, in ms.
 
 Safety
 ------
@@ -92,7 +92,12 @@ from botocore.config import Config
 
 
 def make_client(profile: str | None, endpoint: str | None) -> object:
-    """Build one boto3 S3 client. Same shape as the app's client pool."""
+    """Build one boto3 S3 client, with the app's pool size (32).
+
+    Not the app's timeouts or retries: this one keeps botocore's 60 s
+    timeouts and retries three times, where the app's clients time out in
+    5 to 20 s and retry once.
+    """
     session = boto3.session.Session(profile_name=profile)
     return session.client(
         "s3",
@@ -281,9 +286,9 @@ def bench_head_during_list(
 ) -> StrategyResult:
     """Measure HEAD latency while a list_objects_v2 is in flight.
 
-    Two clients are built either way; ``shared_client=True`` uses the
-    *same* client for both ops. The list is started ~0.1s before the
-    HEAD to make sure the HEAD lands during the listing.
+    ``shared_client=True`` builds one client and uses it for both ops;
+    otherwise the HEAD gets a client of its own. The list is started
+    ~0.1s before the HEAD to make sure the HEAD lands during the listing.
     """
     result = StrategyResult(name=name)
     list_client = client_factory()

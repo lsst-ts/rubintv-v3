@@ -32,7 +32,8 @@ expects.
 This script closes that gap without touching the bucket or the running app:
 
 1. List one or more real camera prefixes (``list_objects_v2``, read-only).
-2. Build an index from that listing, exactly as the poller + store would.
+2. Build an index from that listing through the real store (keys only;
+   the poller also passes each object's ETag).
 3. Reconcile the index against the same listing.
 
 A listing reconciled against itself must be a no-op. Anything dropped means
@@ -76,7 +77,11 @@ LOCATION = "check"
 
 
 def list_prefix(client: object, bucket: str, prefix: str) -> set[str]:
-    """Page a whole prefix into a key set (the poller's ``_list``)."""
+    """Page a whole prefix into a key set.
+
+    Like the poller's ``_list``, but without the ETags and without its
+    check for a listing that stops on a truncated page.
+    """
     paginator = client.get_paginator("list_objects_v2")  # type: ignore[attr-defined]
     keys: set[str] = set()
     for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
@@ -152,7 +157,12 @@ async def check_prefix(
 
 
 def _countable(snapshot: dict[str, DateIndex]) -> int:
-    """Object keys the index accounts for, to size the 'not indexed' figure."""
+    """Channel, per-day and night-report keys the index accounts for, to
+    size the 'not indexed' figure.
+
+    A date's metadata.json is indexed too (``has_metadata``) but isn't
+    counted here, so it shows in that figure.
+    """
     total = 0
     for idx in snapshot.values():
         total += sum(len(s) for s in idx.channels.values())

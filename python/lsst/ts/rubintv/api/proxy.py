@@ -22,11 +22,12 @@
 """S3 object proxy with ETag revalidation and range support.
 
 Streams an S3 object through to the browser. The S3 key for a (channel,
-date, seq) is resolved by listing the seq prefix — the bucket may store
-the artifact under any filename, so we don't require the caller to know
-it. The URL-provided filename is treated as a *download name suggestion*
-and returned via ``Content-Disposition`` so saved files include channel,
-date and seq for the user.
+date, seq) is tried first under the bucket's naming convention
+(``_convention_key``), with no LIST; if nothing is there, it is resolved
+by listing the seq prefix, so an artifact stored under another filename is
+still found. Only the extension of the URL's filename is used, to form
+that key. The name sent in ``Content-Disposition`` is built here from
+camera, channel, date and seq, so saved files say what they are.
 
 The bucket's objects are served from the app's own origin, so a response
 must never be one a browser would run as a page there. The type sent is
@@ -34,14 +35,19 @@ one of a fixed list of media types and is taken from the stored object,
 never from the URL; anything else is sent as a download
 (``_media_type_for``).
 
-Caching uses ETag revalidation (honour ``If-None-Match`` -> 304) rather
-than ``immutable``, since even historical images can theoretically be
-replaced. Range requests are passed through for video scrubbing.
+A response may be cached for an hour, and served stale for a day more
+while the browser asks again (``_CACHE_CONTROL``); ``If-None-Match`` is
+answered with a 304. It isn't ``immutable``, since even historical images
+can be replaced, but a browser holding a frame doesn't see one replaced
+under the same key until its copy expires. Range requests are passed
+through for video scrubbing.
 
-The handlers are async and make their blocking S3 calls, the reads of a
-streamed body included, on the location's own threads (``ProxyThreads``):
-a location whose endpoint hangs can't take the threads the rest of the
-app, or another location's media, needs.
+The handlers are async. The frame and plot handlers make their blocking
+S3 calls, the reads of a streamed body included, on the location's own
+threads (``ProxyThreads``): a location whose endpoint hangs can't take the
+threads the rest of the app, or another location's media, needs.
+Thumbnails are read on the thumbnail cache's threads, which the locations
+share.
 """
 
 from __future__ import annotations
@@ -271,7 +277,8 @@ async def proxy_night_report_plot(
     safe_segment(filename, field="filename")
 
     # Night-report plot keys are fully known (no resolution by listing): the
-    # key shape is {camera}/{date}/night_report/{group}/{filename} (parser §3).
+    # key shape is {camera}/{date}/night_report/{group}/{filename} (see the
+    # key shapes in data/parser.py).
     # We GET that exact key directly.
     key = f"{camera.name}/{date}/night_report/{group}/{filename}"
     client: S3Client = state.s3.client_for(location.name)
@@ -288,7 +295,7 @@ async def proxy_night_report_plot(
         location.name, _get_object, client, bucket, key, conditional
     )
     if isinstance(result, Response):
-        return result  # 304 Not Modified
+        return result  # 304 Not Modified, or 416
     if result is None:
         log.info("proxy.nr_plot.miss", location=location.name, key=key)
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no object: {key}")

@@ -21,8 +21,10 @@
 
 """FastAPI application factory and lifespan.
 
-The lifespan establishes startup order once, so later phases slot their
-pieces (EventStore, pollers, WebSocket bus) into a known sequence.
+The lifespan builds the pieces (S3 clients, the store and its disk cache,
+the WebSocket service, the Redis readers, the poll engine), starts the
+engine, the WebSocket service and the Redis readers in that order, and
+stops them in reverse at shutdown.
 """
 
 from __future__ import annotations
@@ -75,8 +77,9 @@ def _resolve_models_path(configured: Path | None) -> Path:
     if configured is not None:
         return configured
     resource = files("lsst.ts.rubintv.models").joinpath("models_data.yaml")
-    # The packaged file is a real file on disk for wheel/conda installs;
-    # as_file also covers the zipped-import case by materialising a temp copy.
+    # The packaged file is a real file on disk for wheel/conda installs,
+    # which is the only case this handles: from a zipped import as_file
+    # makes a temp copy and removes it as the with block is left.
     with as_file(resource) as path:
         return path
 
@@ -86,8 +89,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Assemble and tear down application state.
 
     Order: config -> S3 pool -> store/bus -> warm-start from cache ->
-    metadata cache -> start the poll engine. Readiness flips after the first
-    current-day poll completes (the poll engine fires the callback).
+    metadata cache -> start the poll engine. Readiness flips once every
+    location's first current-day poll has ended, failed or stalled (the
+    poll engine fires the callback).
     """
     settings: Settings = app.state.settings
     log.info("startup.begin", site=settings.site, version=__version__)
@@ -342,8 +346,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CrossSiteMiddleware, trusted_origins=settings.trusted_origin_list
     )
     app.add_middleware(CorrelationMiddleware)
-    # metadata.json responses can exceed 10 MB; gzip drops that several
-    # times over for the wire. Text only: media passes through untouched.
+    # Gzip the JSON API and the SPA's text; media passes through
+    # untouched. The page's whole-night metadata reply (10 MB and more)
+    # arrives here gzipped by its handler and is passed through too.
     app.add_middleware(CompressionMiddleware)
 
     @app.exception_handler(S3Unavailable)
@@ -399,8 +404,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     mounted = mount_subapps(app, settings)
     app.state.subapps = mounted
 
-    # These two are ``async``, like the rest of what a page fetches on
-    # arrival, so they never wait for a worker thread.
+    # These two are ``async``, like the data and health routes every page
+    # fetches on arrival, so they never wait for a worker thread. (The
+    # Admin page's own GETs in api/admin.py are sync handlers.)
     @app.get(f"{prefix}/api/subapps", tags=["subapps"])
     async def list_subapps() -> dict[str, list[str]]:
         """Mounted sub-app paths, for the frontend nav."""
@@ -411,10 +417,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Deployment bootstrap the SPA reads at startup.
 
         ``site`` is the deployment site name (``RAPID_ANALYSIS_LOCATION``:
-        ``summit``, ``usdf-k8s``, ``local`` …). The frontend uses it to label
-        the header — which processing banner to show and whether to flag a
-        non-prod instance — since where the *pod* runs is distinct from which
-        location's bucket is being viewed.
+        ``summit``, ``usdf-k8s``, ``local`` …). The frontend uses it for the
+        header's non-prod notice: a ``local``, ``gha`` or ``test`` site is
+        flagged whatever the instance env says. The processing banner goes
+        by the location in view, not by this.
         """
         return {"site": settings.site}
 

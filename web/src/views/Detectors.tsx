@@ -183,8 +183,9 @@ export function Detectors() {
 // What the picture below is worth, in a line above it.
 //
 // Quiet while all is well: the newest change of any set, as a time. Amber
-// when the picture is no longer being kept up (the server has lost Redis, or
-// this tab the server), with since when. The sentence in the live region
+// when the picture is no longer being kept up: the server has lost Redis
+// (with since when), or this tab has lost the server (no time is given). The
+// sentence in the live region
 // holds still while that lasts; the age that grows is beside it, outside.
 function Freshness({
   link,

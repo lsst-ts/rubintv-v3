@@ -21,8 +21,11 @@
 
 """WebSocket real-time layer.
 
-One endpoint (``/ws``), one connection per tab. Clients subscribe to topics
-(camera, channel, night-report, detectors, admin); the server translates
-``StoreChange``s from the EventBus into typed messages and fans them out to
-matching subscribers.
+The live layer is one endpoint (``/ws``), one connection per tab. Clients
+subscribe to topics (camera, nightReport, detectors, admin); the server
+translates ``StoreChange``s from the EventBus into typed messages and fans
+them out to matching subscribers.
+
+The DDV job relay (``ddv.py``) is separate: two endpoints of its own, and
+nothing to do with topics or the bus.
 """

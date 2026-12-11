@@ -8,10 +8,11 @@ import { CalendarIcon, FilmIcon } from "./Icons";
 //               newest month on the right
 //   • heatmap — a GitHub-contributions-style year overview for scanning a wide,
 //               sparse span at a glance
-// A header button toggles between them; the chosen view is remembered. Clicking
-// a day in the heatmap jumps to the month view centred on that date (overview →
-// detail), where you confirm the pick. Clicking a day in the month grid selects
-// it. Only days with data are selectable; future days disabled.
+// Two tabs in the header switch between them; the chosen view is remembered.
+// Clicking a day in either view selects it and closes the picker. Clicking a
+// month in the heatmap (anywhere but on a day) opens that month in the month
+// view (overview → detail) without picking a date. Only days with data are
+// selectable; future days disabled.
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -469,8 +470,8 @@ export function DatePicker({
     setOpen(false);
   };
 
-  // Heatmap month-title click: switch to the Months view showing that month
-  // (overview → detail), without committing a date.
+  // A click on a heatmap mini-month (anywhere but a day): switch to the Months
+  // view showing that month (overview → detail), without committing a date.
   const jumpToMonthView = (y: number, m: number) => {
     setView(viewFor(key(y, m, 1), today));
     setModePersisted("months");

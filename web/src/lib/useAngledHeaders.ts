@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 // with the table. Ported from the design's angled-header effect (design/from-
 // claude/Camera Table - Sidebar v2.html): labels live in an overlay rather than
 // inside the <th> so a long label can extend rightward past its own (narrow)
-// column, only truncated when its diagonal rise would exceed the header height.
+// column, truncated only when its diagonal rise would exceed the header height
+// or its tip would pass the table's right edge.
 //
 // Returns refs to attach to the scroll wrapper and <thead>, the measured
 // per-column left offsets, and the table's full width (for sizing the overlay).

@@ -14,9 +14,8 @@ import { ProxiedImg, ProxiedVideo } from "../components/ProxiedMedia";
 
 // Live view (live_view cameras, e.g. All Sky): a single panel showing the most
 // recent movie and (on the current date) the latest still, rather than a
-// per-seq-num table. Despite the channels being flagged per_day in config, the
-// bucket stores them as ordinary per-seq-num artifacts (integer seqs under
-// payload.channels).
+// per-seq-num table. Its channels (movies, stills) are ordinary per-seq-num
+// channels in config and in the bucket (integer seqs under payload.channels).
 //
 // Two modes, keyed off whether the date is the newest one in the calendar:
 //

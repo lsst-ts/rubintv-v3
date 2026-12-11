@@ -21,17 +21,19 @@
 
 """Redis-sourced live inputs (detector status + control readback).
 
-Redis is just another source feeding the same EventBus — the WS handler
-doesn't know or care that a change came from Redis rather than S3. Redis is
+Redis is another source publishing to the same EventBus as S3. The WS
+handler tells its two change types apart: it sends their payloads from the
+stores filled here, with whether Redis is still being read. Redis is
 *optional*: with no configured URL these inputs are disabled with a clear
 warning, and with a server that can't be reached they keep trying to
 connect, while the rest of the app serves S3 data normally (fixing the old
 silent degradation).
 
-This wires the control readback into the shared ControlStore and publishes
-detector/readback changes as StoreChanges. Full stream-key parsing matches
-the deployment's ``redis_detectors`` config; here we provide the connection
-lifecycle and the publish path.
+The readers here fill the shared ControlStore and DetectorStore and publish
+each change as a StoreChange: the ``redis_detectors`` streams are seeded
+and tailed, and the controls' readbacks are read on keyspace events and on
+a poll. The Admin page's writes (``set_value``, ``flushdb``) go through
+here too.
 """
 
 from __future__ import annotations
@@ -73,8 +75,9 @@ def redacted(url: str) -> str:
 
 # The cluster-status producer writes to streams named ``stream:{key}`` where
 # ``key`` is the ``redis_detectors`` config key (e.g.
-# ``stream:CLUSTER_STATUS_SFM_SET_0``). We subscribe with the prefix but index
-# under the bare key the frontend config uses.
+# ``stream:CLUSTER_STATUS_SFM_SET_0``). We read the prefixed stream but store
+# its payload under the entry's config ``name`` (``sfmSet0``), which is what
+# the Cluster Status page looks sets up by.
 STREAM_PREFIX = "stream:"
 
 # How often a reader that can't read Redis tries again (seconds): after _MIN,
@@ -121,8 +124,9 @@ _EARLIEST_ENTRY_SECONDS = 1_000_000_000
 
 
 class RedisUnavailable(RuntimeError):
-    """Raised when a Redis write can't be made: no Redis is configured, or
-    it didn't take the write."""
+    """Raised when a Redis write can't be made (no Redis is configured, or
+    it didn't take the write), and by the detector reader when none of its
+    streams can be read."""
 
 
 def entry_time(entry_id: str | None) -> float | None:
@@ -142,8 +146,9 @@ def apply_detector_entry(
 ) -> None:
     """Store one cluster-status stream entry as a structured set payload.
 
-    The producer (see ``stream_writer_demo.py``) writes each entry as a single
-    ``data`` field carrying a JSON blob of ``{key: {"status", "type"}}``::
+    The producer (``scripts/detector_stream_demo.py`` is a mock of it) writes
+    each entry as a single ``data`` field carrying a JSON blob of
+    ``{key: {"status", "type"}}``::
 
         {"189": {"status": "busy", "type": "worker_status"},
          "190": {"status": "3",   "type": "worker_status"},   # queued
@@ -594,7 +599,8 @@ class RedisInputs:
             await pubsub.aclose()  # type: ignore[no-untyped-call]
 
     async def _seed_detectors(self, name_for_stream: dict[str, str]) -> dict[str, str]:
-        """Prime the store from each stream's latest retained entry on startup.
+        """Prime the store from each stream's latest retained entry, each
+        time the detector reader starts or restarts.
 
         Covers the gap between this app starting and the producer's next change
         emit: without this, a restart during a quiet period leaves the Cluster
@@ -653,10 +659,12 @@ class RedisInputs:
         """Tail the configured cluster-status streams and republish updates.
 
         Each ``redis_detectors`` entry names a cluster set. The producer writes
-        to a stream named ``stream:{key}`` (see ``stream_writer_demo.py``), so
-        we subscribe to the prefixed names but store under the bare config key
-        the frontend looks up. We wait on ``XREAD`` across all of them; every
-        new entry is a fresh snapshot of that set's ``{worker: status}`` map.
+        to a stream named ``stream:{key}`` (as its mock does,
+        ``scripts/detector_stream_demo.py``), so we read the prefixed
+        names but store each payload under the entry's config ``name``,
+        which the frontend looks sets up by. We wait on ``XREAD`` across
+        all of them; every new entry is a fresh snapshot of that set's
+        ``{worker: status}`` map.
         On any change we store the latest map and publish a single
         ``detectorStatus`` StoreChange so the WS handler re-pushes the
         site-wide snapshot.

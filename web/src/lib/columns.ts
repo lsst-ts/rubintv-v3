@@ -43,8 +43,9 @@ function orderKey(location: string, camera: string): string {
 // yet in `order` — config defaults/locked columns the user hasn't touched, or a
 // column that only just streamed in — keep their config/data position in `all`,
 // ahead of the explicitly-ordered set. After a full drag-reorder every visible
-// column is in `order`, so the whole list follows the dragged sequence and only
-// a newly-appearing column would (briefly) sort to the front until dragged.
+// column but the locked ones is in `order`, so the list follows the dragged
+// sequence behind the locked columns, and only a newly-appearing column would
+// (briefly) sort to the front until dragged.
 function orderVisible(
   all: string[],
   hidden: Set<string>,

@@ -21,10 +21,11 @@ import { Mosaic } from "./views/Mosaic";
 import { Status } from "./views/Status";
 import { NotFound } from "./views/NotFound";
 
-// Every route carrying a :location/:camera/:channel param is wrapped so a URL
-// naming something this deployment doesn't have renders the 404 page rather
-// than a shell around missing data. The guard is transparent until the config
-// resolves, so valid deep links render their own skeletons as before.
+// Every view on a route carrying a :location/:camera/:channel param is wrapped
+// (the night-report redirect lands on one that is) so a URL naming something
+// this deployment doesn't have renders the 404 page rather than a shell around
+// missing data. Until the config resolves the guard shows a skeleton in the
+// view's place, and mounts the view the moment it lands.
 const guarded = (element: ReactElement) => (
   <RouteGuard>{element}</RouteGuard>
 );

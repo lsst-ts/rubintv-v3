@@ -26,12 +26,15 @@ the affected topic key(s) and fans a typed ``ServerMessage`` to subscribers
 via the ConnectionManager. The endpoint handles one client: accept, read
 subscribe/unsubscribe frames, and drain its send queue concurrently.
 
-On (re)subscribe to a camera/nightReport topic, the server immediately sends
-the current snapshot for that topic so a freshly opened tab is correct
-without waiting for the next change.
+On (re)subscribe to a detectors or admin topic, the server immediately
+sends the current snapshot, so a freshly opened tab is correct without
+waiting for the next change. A camera topic is answered with the camera's
+list of dates, which the page ignores: camera views load over REST. So does
+the nightReport view, and that topic is sent nothing.
 
-Messages for a camera are hints, not data: they name what changed (a date's
-channel data, its metadata.json) and the client fetches it over REST.
+The other messages for a camera are hints, not data: they name what
+changed (a date's channel data, its metadata.json) and the client fetches
+it over REST.
 
 A connection with nothing to carry is sent a heartbeat every
 ``HEARTBEAT_SECONDS``, so a page that hears nothing knows its socket is dead.
@@ -128,10 +131,11 @@ class WsService:
         topic_kind = _CHANGE_TO_TOPIC.get(change.type)
         if topic_kind is None:
             return
-        # Site-wide topics (detectors, admin) key off the kind alone — their
-        # changes carry an empty location/camera, matching the client's
-        # subscription key. Their payload travels with the message so a
-        # subscriber updates without a follow-up fetch.
+        # Site-wide topics (detectors, admin) key off the kind alone: their
+        # changes are published under the "*" location, which is ignored
+        # here, and the client subscribes with an empty location and no
+        # camera. Their payload travels with the message so a subscriber
+        # updates without a follow-up fetch.
         if topic_kind in ("detectors", "admin"):
             topic_key = "|".join([topic_kind, "", ""])
             msg = ServerMessage(type=change.type, data=self._site_payload(change.type))
@@ -265,11 +269,12 @@ class WsService:
             )
 
     def _send_snapshot(self, conn: Connection, req: SubscribeRequest) -> None:
-        """Push the current state for a freshly subscribed topic.
+        """Answer a fresh subscription with what the topic holds now.
 
-        Camera topics answer from the EventStore; the site-wide detectors and
-        admin topics answer from their Redis-fed stores so a freshly opened
-        tab is correct without waiting for the next change.
+        The site-wide detectors and admin topics answer from their Redis-fed
+        stores, so a freshly opened tab is correct without waiting for the
+        next change. A camera topic is sent the camera's list of dates from
+        the EventStore, which the page ignores (it loads over REST).
         """
         if req.topic == "detectors":
             self.manager.send_to(

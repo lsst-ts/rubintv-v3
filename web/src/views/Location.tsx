@@ -91,9 +91,9 @@ const STATUS_CLASS: Record<string, string> = {
 
 // Location landing: camera groups as a card grid, plus an Apps group for
 // Cluster status when the location advertises one. Each card carries a
-// placeholder latest-frame thumbnail and a fresh/stale/offline status; offline
-// cameras aren't navigable. Ported from the RubinTV Design System location view
-// (ui_kits/rubintv) — real title/freshness only, no camera photos.
+// thumbnail of the camera's latest frame (a placeholder when there is none) and
+// a live/stale/offline/no-data status; offline cameras aren't navigable. Ported
+// from the RubinTV Design System location view (ui_kits/rubintv).
 //
 // On a deployment with a single location (summit, base, tucson) this page is
 // where the app opens — Home redirects straight to it — so it carries the

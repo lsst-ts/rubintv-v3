@@ -1,7 +1,8 @@
-// The "Shown (drag to reorder)" list in the column picker. Renders the visible
-// metadata columns in table order and lets the user drag them into a new order
-// (or nudge with the ↑/↓ keyboard buttons); the table follows. Show/hide stays
-// in the sibling checkbox catalogue — this list is purely about sequence.
+// The list in the column picker's Reorder view. Renders the shown metadata
+// columns that can move (locked ones are left out) in table order and lets the
+// user drag them into a new order (or nudge with the ↑/↓ keyboard buttons); the
+// table follows. Show/hide stays in the picker's Select view — this list is
+// purely about sequence.
 //
 // Built on @dnd-kit: a vertical SortableContext with a keyboard sensor so the
 // list is operable without a pointer (grab a handle, arrow to move, space to
@@ -92,9 +93,9 @@ function SortableRow({ col, index, count, onMove }: RowProps) {
 }
 
 interface Props {
-  // Visible metadata columns in current table order.
+  // The shown metadata columns that can move, in current table order.
   columns: string[];
-  // Commit a new full order of the visible columns.
+  // Commit a new full order of those columns.
   onReorder: (next: string[]) => void;
 }
 

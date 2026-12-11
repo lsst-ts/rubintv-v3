@@ -55,7 +55,8 @@ export const MAX_META_CH = 40;
 
 // Fixed per-column width (the table is table-layout:fixed). Channel columns are
 // just one image chip + padding; without an explicit width they stretch to
-// absorb leftover space. Action columns size to their link text; metadata
+// absorb leftover space. Action columns are a fixed 34px, enough for their
+// icon; metadata
 // columns get a compact default (angled labels float above in an overlay, so
 // the column needn't fit the label), widened to `chars` — the column's widest
 // value, from metaColumnChars — when that needs more room.
@@ -66,8 +67,9 @@ function widthFor(key: string, density: Density, chars = 0): string {
   // Metadata columns: values are short, so compact trims the padded default
   // width that regular keeps for breathing room. The column is table-layout:
   // fixed, so any surplus over the value pools as empty space on the right of
-  // the left-aligned text — dropping 64px→52px is what actually removes the
-  // "gap to the right of the value", which isn't padding but unused column.
+  // the left-aligned text — compact's 52px floor (against regular's 92px) is
+  // what removes the "gap to the right of the value", which isn't padding but
+  // unused column.
   const floor = density === "compact" ? "52px" : "92px";
   if (!chars) return floor;
   // The table font is monospace, so `ch` sizes the column to its text; the px

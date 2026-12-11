@@ -92,8 +92,11 @@ class WorkerSet:
         return sum(1 for s in self.status.values() if s == "queued")
 
     def churn(self) -> None:
-        """Small steady-state movement: a few free<->busy flips, rare
-        restart."""
+        """Small steady-state movement: a few free<->busy flips.
+
+        A worker in ``restarting`` would settle back to free, but nothing
+        here puts one in that state.
+        """
         for i in self.ids:
             s = self.status[i]
             if s in ("free", "busy") and random.random() < CHURN:

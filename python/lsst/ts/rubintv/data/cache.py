@@ -25,9 +25,10 @@ Layout is file-per-``(location, camera, date)`` under the cache dir, so a
 single changed day rewrites one small JSON file rather than reserializing
 everything (the old monolithic-pickle pain). Each file carries a version
 tag; a mismatch or any corruption discards that slice and it is rebuilt
-from S3. Missing cache dir disables caching silently.
+from S3. With no cache dir set, or one that can't be created, there is no
+cache and the log says so (``cache.disabled``).
 
-    {cache_dir}/v2/{location}/{camera}/{date}.json
+    {cache_dir}/v3/{location}/{camera}/{date}.json
 
 The index belongs to the event loop and the file writes to worker threads,
 so a slice crosses between them as plain data: ``SliceWriter`` encodes it on
@@ -53,7 +54,8 @@ from lsst.ts.rubintv.logging import get_logger
 
 log = get_logger(__name__)
 
-# v3 dropped seq_files/per_day_keys and reduced per_day to a seq sentinel:
+# v3 dropped seq_files/per_day_keys and reduced per_day to a seq sentinel
+# and an extension:
 # the index records presence, and the proxy resolves filenames at request
 # time, so none of that per-object string data needs persisting. A version
 # bump discards older slices — by design they cost a cold rescan, never a
@@ -94,9 +96,11 @@ class DiskCache:
 
     def __init__(self, cache_dir: Path | None) -> None:
         self._root = cache_dir / CACHE_VERSION if cache_dir else None
-        # Probe writability once up front: cache_dir defaults to the PVC
-        # mount (/scratch), which not every pod (or dev machine) has. An
-        # unusable dir means "no cache", not a crash or a warning per write.
+        # Create the dir once up front: cache_dir defaults to the PVC mount
+        # (/scratch), which not every pod (or dev machine) has. One that
+        # can't be created means "no cache", not a crash. One that exists
+        # but can't be written stays enabled: each write warns, and the
+        # Status page reports it (``write_error``, ``DirReport.writable``).
         if self._root is not None:
             try:
                 self._root.mkdir(parents=True, exist_ok=True)
@@ -104,10 +108,10 @@ class DiskCache:
                 log.warning("cache.disabled", dir=str(self._root), error=str(exc))
                 self._root = None
         self.write_error: str | None = None
-        """What the most recent write or delete failed with (see
-        ``brief_error``); ``None`` once one succeeds, and before any. The
-        failures are only warnings in the log, so this is what lets the
-        Status page say the cache isn't being kept."""
+        """What the most recent write or delete failed with
+        (``brief_error`` for an OS error); ``None`` once one succeeds, and
+        before any. The failures otherwise show only in the log, so this is
+        what lets the Status page say the cache isn't being kept."""
 
     @property
     def enabled(self) -> bool:

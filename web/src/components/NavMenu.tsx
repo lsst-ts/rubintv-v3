@@ -23,7 +23,7 @@ import { ariaKeys, keyHint, pressed } from "../lib/shortcuts";
 // than the prototype's local state.
 
 // A mounted sub-app path ("/rubintv/ddv") → a drawer link. Mirrors the Home
-// page's subappButton: the last path segment is the id, title-cased (short ids
+// page's subappLabel: the last path segment is the id, title-cased (short ids
 // like "ddv" upper-cased).
 function subappLabel(path: string): string {
   const id = path.replace(/\/$/, "").split("/").pop() ?? path;

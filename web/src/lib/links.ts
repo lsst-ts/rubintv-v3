@@ -102,8 +102,8 @@ export function instanceEnv(
 }
 
 // The processing-mode banner shown in the header on the LSSTCam cameras
-// (lsstcam / lsstcam_aos). Text is driven by the deployment site: the USDF
-// location runs nightly validation; the summit runs live quicklook. Any other
+// (lsstcam / lsstcam_aos). Text is driven by the location being viewed: `usdf`
+// runs nightly validation; `summit` and `summit-usdf` run live quicklook. Any other
 // location — or any other camera — gets no banner (returns null).
 const PROCESSING_BANNER_CAMERAS = new Set(["lsstcam", "lsstcam_aos"]);
 

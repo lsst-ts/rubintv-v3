@@ -6,8 +6,8 @@ import { CopyIcon, CheckIcon } from "./Icons";
 // dataId string). Clipboard access can be blocked (insecure context /
 // permissions), so we swallow the error rather than throwing.
 //
-// `icon` renders just the copy glyph (label kept as the accessible name) — used
-// in the dense camera table; the default text mode is used elsewhere.
+// `icon` renders just the copy glyph (label kept as the accessible name), as
+// the dense camera table does; nothing uses the default text mode at present.
 export function CopyButton({
   text,
   label = "Copy row",

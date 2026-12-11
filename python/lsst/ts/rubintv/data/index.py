@@ -37,7 +37,9 @@ class ExtInfo:
     """File extensions for a channel on a date.
 
     Most events share a default extension; exceptions are tracked per
-    seq_num so the frontend can build S3 keys without a per-object query.
+    seq_num. The frontend puts the extension in the proxy URL, where it
+    tells a movie from a still and lets the proxy build the object's key
+    without listing.
     """
 
     default: str | None = None
@@ -79,19 +81,21 @@ class DateIndex:
 
     The index records *presence*, not object identity: which (channel, seq)
     slots exist, and which channels have a per-day artifact. That is the
-    whole requirement for serving the UI — the proxy resolves the actual
-    object by listing the seq prefix at request time, so the index never
+    whole requirement for serving the UI — the proxy builds the object's
+    key from the bucket's naming convention and the extension held here,
+    and lists the seq prefix only when that misses, so the index never
     needs to know a filename. Not storing them keeps the resident footprint
     proportional to observations rather than to every object ever written
     (the difference between integer seqs and full S3 key strings, which is
     what previously made this process grow without bound).
 
     ``channels`` is the "what exists" structured-data index. ``per_day``
-    maps a channel to its artifact's seq sentinel (e.g. ``"final"``) — the
-    rest of that object's key is ``{camera}/{date}/{channel}/`` , which every
-    caller already has. ``night_report_keys`` keeps full object keys because
-    the report fetcher GETs them directly and a plot's group segment can't
-    be reconstructed from anything else; there are only a handful per date.
+    maps a channel to its artifact's seq sentinel (e.g. ``"final"``) and
+    extension (``PerDayRef``) — the rest of that object's key is
+    ``{camera}/{date}/{channel}/``, which every caller already has.
+    ``night_report_keys`` keeps full object keys because the report fetcher
+    GETs them directly and a plot's group segment can't be reconstructed
+    from anything else; there are only a handful per date.
 
     Two kinds of object are rewritten in place as a night goes on, and for
     those the index also keeps the ETag last listed, so a rewrite registers

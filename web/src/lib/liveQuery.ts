@@ -1,8 +1,9 @@
-// Bridge WebSocket messages to TanStack Query cache. A live ServerMessage
-// names the (location, camera, date) that changed; we invalidate the
-// matching query keys so the affected view refetches (or, where the message
-// carries data, it could setQueryData directly). Keeping it invalidation-
-// based is simplest and correct: the REST endpoint is the formatter.
+// Bridge WebSocket messages to TanStack Query cache. A camera message names
+// the (location, camera, date) that changed and we invalidate the matching
+// query keys, so the affected view refetches: the REST endpoint is the
+// formatter. Metadata goes through lib/metadata, which fetches only the
+// difference. The site-wide detector and readback messages carry their data
+// and are written straight into the cache.
 
 import type { QueryClient } from "@tanstack/react-query";
 import { debugLog } from "./debug";
@@ -31,8 +32,10 @@ export const queryKeys = {
   // on it.
   metadata: metadataKey,
   // Site-wide live state pushed over the WS. Both are written by
-  // applyLiveMessage via setQueryData (snapshot on subscribe, then deltas)
-  // and read by the Detectors / Admin views with an inert cache-only queryFn.
+  // applyLiveMessage via setQueryData: the server sends the whole snapshot on
+  // subscribe and again on every change. Detectors reads its slot with an
+  // inert cache-only queryFn; Admin's seeds from /admin/controls when the
+  // slot is empty.
   detectorStatus: () => ["detectorStatus"] as const,
   controlReadback: () => ["controlReadback"] as const,
   // How fresh those two are, from the same messages, on this tab's clock:
@@ -49,7 +52,7 @@ function applyRedisLink(qc: QueryClient, msg: LiveMessage, now: number) {
   if (link) qc.setQueryData(queryKeys.redisLink(), link);
 }
 
-/** Apply a live message by invalidating the affected cached queries. */
+/** Apply a live message to the query cache. */
 export function applyLiveMessage(qc: QueryClient, msg: LiveMessage): void {
   const { type, location, camera, date } = msg;
 
@@ -105,7 +108,8 @@ export function applyLiveMessage(qc: QueryClient, msg: LiveMessage): void {
           queryKey: queryKeys.datePayload(location, camera, date),
         });
       }
-      // The calendar is otherwise refreshed on calendarUpdate alone: the store
+      // The calendar is otherwise refreshed only on calendarUpdate (and at
+      // day rollover, on dayChange): the store
       // publishes one when a date first appears, so refetching the (large,
       // per-date-counts) calendar on every exposure buys nothing. A per-day
       // artifact is the exception — it usually lands on a date that already
