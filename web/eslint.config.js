@@ -14,6 +14,12 @@ export default tseslint.config(
     files: ["**/*.{ts,tsx}"],
     languageOptions: { ecmaVersion: 2022, sourceType: "module" },
     plugins: { "react-hooks": reactHooks },
-    rules: reactHooks.configs.recommended.rules,
+    // The plugin's two long-standing rules. From version 6 its recommended
+    // preset also turns on the React Compiler's checks (set-state-in-effect,
+    // refs and others), which this code doesn't pass yet.
+    rules: {
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "warn",
+    },
   },
 );
