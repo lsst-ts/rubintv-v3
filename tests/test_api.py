@@ -31,11 +31,13 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import anyio.to_thread
 import boto3
 import pytest
+import yaml
 from botocore.exceptions import (
     ClientError,
     ConnectTimeoutError,
@@ -302,17 +304,21 @@ def test_admin_gate_ignores_x_auth_user(seeded_client: TestClient) -> None:
     assert resp.status_code == 403
 
 
-def test_admin_wildcard_is_off_unless_the_setting_turns_it_on(
-    s3_bucket: None,
+def test_a_site_that_names_its_admins_admits_only_them(
+    s3_bucket: None, tmp_path: Path
 ) -> None:
-    # The test site's admin_for holds "*" and one name. Every other test
-    # here runs with the wildcard allowed (the ``settings`` fixture); this
-    # one leaves the setting at its default, as a deployment that doesn't
-    # set the variable has it, and goes through the app: a pod started with
-    # the wrong site must not make every signed-in user an admin.
+    # The shipped test site's admin_for holds "*", so every other test here
+    # runs with every signed-in user an admin. This one gives the site a
+    # list of names, as summit and USDF have, and goes through the app: the
+    # site's own list is the one that reaches the gate, and a user it
+    # doesn't name is refused.
+    raw = yaml.safe_load(CONFIG_PATH.read_text())
+    raw["admin_for"][TEST_SITE] = ["testadmin"]
+    models = tmp_path / "models.yaml"
+    models.write_text(yaml.safe_dump(raw))
     settings = Settings(
         site=TEST_SITE,
-        models_path=CONFIG_PATH,
+        models_path=models,
         cache_dir=None,
         redis_url=None,
         poll_interval_seconds=0.05,

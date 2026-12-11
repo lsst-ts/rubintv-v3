@@ -43,7 +43,7 @@ COMMITTED = Path(__file__).parent.parent / "openapi.json"
 
 REGENERATE = (
     "openapi.json is out of date with the app. Regenerate it and the "
-    "frontend's types: write create_app(Settings(path_prefix=''))"
+    "frontend's types: write create_app(Settings(site='test', path_prefix=''))"
     ".openapi(), with info.version set to the committed one, as "
     "json.dumps(spec, indent=2) and a final newline; then run "
     "`npm run gen:api` in web/."

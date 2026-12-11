@@ -106,10 +106,8 @@ def require_admin(
     """Ensure the caller is an admin for this location.
 
     ``"*"`` in ``admin_users`` means *any authenticated user*: the config's
-    convention for open deployments (base/tucson/local), where there is no
-    per-user gating. It only gets this far when
-    ``RUBINTV_ALLOW_ADMIN_WILDCARD`` is set; otherwise the loader takes it
-    out of the list. An empty header is no user.
+    convention for open deployments (base/tucson), where there is no
+    per-user gating. An empty header is no user.
     """
     user = x_auth_request_user or None
     if user is not None and (

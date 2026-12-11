@@ -71,15 +71,24 @@ class Settings(BaseSettings):
         # accepted key and the field name would silently fall back to the
         # default.
         populate_by_name=True,
+        # A missing required field (the site) is reported with the whole
+        # input, which is every setting the environment did supply, the
+        # Redis password among them. Keep values out of the traceback.
+        hide_input_in_errors=True,
     )
 
-    site: str = Field("local", validation_alias="RAPID_ANALYSIS_LOCATION")
-    """Deployment site name; selects which locations are visible. Read from
-    ``RAPID_ANALYSIS_LOCATION`` (set by the Rapid Analysis environment);
-    ``RUBINTV_SITE`` is read too when that is unset (``populate_by_name``
-    lets the field name through). The Rapid Analysis codes (``BTS``/
-    ``TTS``/``SUMMIT``/``USDF``) are normalised to our internal site names
-    (see ``_RAPID_ANALYSIS_SITE_ALIASES``)."""
+    site: str = Field(validation_alias="RAPID_ANALYSIS_LOCATION")
+    """Deployment site name; selects which locations are visible and whose
+    ``admin_for`` list applies. Read from ``RAPID_ANALYSIS_LOCATION`` (set
+    by the Rapid Analysis environment); ``RUBINTV_SITE`` is read too when
+    that is unset (``populate_by_name`` lets the field name through). The
+    Rapid Analysis codes (``BTS``/``TTS``/``SUMMIT``/``USDF``) are
+    normalised to our internal site names (see
+    ``_RAPID_ANALYSIS_SITE_ALIASES``).
+
+    Required, with no default: a pod whose environment lacks it stops at
+    startup instead of running as some other site, with that site's
+    buckets and admins. Local development sets ``local`` in ``.env``."""
 
     @field_validator("site", mode="before")
     @classmethod
@@ -240,14 +249,6 @@ class Settings(BaseSettings):
     warm hit instead of a cold S3 fetch. Bounded by the
     cache's own LRU size and by the dates actually present. ``0`` disables
     preloading (metadata stays purely on-demand)."""
-
-    allow_admin_wildcard: bool = False
-    """Allow the ``admin_for: ["*"]`` wildcard (any authenticated user is
-    admin) to take effect. Off by default so a pod that boots with the *wrong*
-    (or defaulted) ``RAPID_ANALYSIS_LOCATION`` — which maps ``local`` to the
-    real USDF locations with ``admin_for: local: ["*"]`` — grants admin to
-    *nobody* rather than everybody. Open dev/test deployments that genuinely
-    want the wildcard set ``RUBINTV_ALLOW_ADMIN_WILDCARD=true`` explicitly."""
 
     trusted_origins: str = ""
     """Origins besides the app's own whose pages may post to it and open

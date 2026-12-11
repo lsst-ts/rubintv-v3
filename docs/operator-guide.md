@@ -19,7 +19,7 @@ from the YAML at `RUBINTV_MODELS_PATH`.
 
 | Variable                      | Default                    | Purpose                                                       |
 | ----------------------------- | -------------------------- | ------------------------------------------------------------- |
-| `RAPID_ANALYSIS_LOCATION`     | `local`                    | Deployment site name (set by the Rapid Analysis environment; note: **not** `RUBINTV_`-prefixed). |
+| `RAPID_ANALYSIS_LOCATION`     | none (required)            | Deployment site name (set by the Rapid Analysis environment; note: **not** `RUBINTV_`-prefixed). It picks the locations the app serves and the `admin_for` list that applies. Without it the app stops at startup; local development sets `local` in `.env`. |
 | `RUBINTV_PATH_PREFIX`         | `/rubintv`                 | URL prefix everything is served under: API, WebSockets, sub-apps, SPA. One image serves any prefix (the SPA is told its prefix as `index.html` is served), so set it per deployment, e.g. `/rubintv-dev` for summit dev. Normalised to a leading `/` and no trailing slash; `""` serves at the root. |
 | `RUBINTV_INSTANCE_ENV`        | `prod`                     | `prod` or `dev`. `dev` shows the "Development instance" strip and points `{dev}` link templates at the `-dev` services. Set it on every dev deployment: nothing else tells a dev instance from prod (summit dev runs the same site on the same host). Local, CI and test sites are flagged by `RAPID_ANALYSIS_LOCATION` regardless. |
 | `RUBINTV_MODELS_PATH`         | packaged copy              | Validated cameras/locations/channels config. Unset = the copy shipped in the `lsst.ts.rubintv.models` package; set to override with an on-disk file. |
@@ -38,7 +38,6 @@ from the YAML at `RUBINTV_MODELS_PATH`.
 | `RUBINTV_DDV_PATH`            | unset                      | Built DDV web app dir (Vite `dist`). Unset = `/ddv` not mounted. |
 | `RUBINTV_EXP_CHECKER_ENABLED` | `false`                    | Mount the `exp_checker` sub-app at `/exp_checker`. In the image this also makes the entrypoint install it (see below). |
 | `RUBINTV_EXP_CHECKER_MODULE`  | `lsst.ts.exp_checker`      | Import path of the exp_checker package (must expose `create_app()` or an `app`). |
-| `RUBINTV_ALLOW_ADMIN_WILDCARD` | `false`                   | Let an `admin_for: ["*"]` wildcard grant admin to any authenticated user. Off so a pod booted with the wrong site grants admin to nobody. |
 | `RUBINTV_TRUSTED_ORIGINS`     | unset                      | Extra origins (`https://host[:port]`, comma-separated) whose pages may post to the app and open its WebSockets. Needed only behind a proxy that rewrites `Host`; see "Requests from other sites". |
 | `RUBINTV_FRAME_ANCESTORS`     | unset                      | Extra origins (`https://host[:port]`, comma-separated) whose pages may show the app in a frame. Pages on the app's own hostname always may; see "Requests from other sites". |
 | `RUBINTV_WITNESS_DETECTOR_KEY` | `RUBINTV_CONTROL_WITNESS_DETECTOR` | Redis control key the admin "Witness Detector" box writes to. |
@@ -223,10 +222,9 @@ header is never an admin.
 
 Who is an admin comes from `admin_for` in `models_data.yaml`: the entry
 for the site that `RAPID_ANALYSIS_LOCATION` names is copied into every
-location's `admin_users`. `"*"` means any authenticated user, but only
-with `RUBINTV_ALLOW_ADMIN_WILDCARD=true`; without it the wildcard is
-dropped (named admins still apply) and `config.admin_wildcard_disabled`
-is logged.
+location's `admin_users`. `"*"` means any authenticated user, and is
+honoured as written: base and tucson are open this way, summit and USDF
+name their admins. A site with no entry has no admins.
 
 - Per-location control writes (`POST /api/locations/{loc}/admin/controls`)
   need the caller in that location's `admin_users`.
@@ -324,7 +322,8 @@ between it and the Service: point it at the Service itself.
 
 ## Running
 
-Dev:
+Dev (with `RAPID_ANALYSIS_LOCATION=local` in `.env`, as
+[.env.example](../.env.example) has it):
 
 ```sh
 uv run uvicorn lsst.ts.rubintv.main:app --reload    # backend on :8000

@@ -29,6 +29,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import pytest
+import yaml
 from lsst.ts.rubintv.config.loader import ConfigError, load_models
 from lsst.ts.rubintv.config.models import Models
 
@@ -159,24 +160,37 @@ def test_locked_columns_must_be_a_list(tmp_path: Path) -> None:
 def test_admin_users_picked_up_from_admin_for() -> None:
     """admin_users on each location come from the global admin_for[site]
     list."""
-    models = load_models(CONFIG_PATH, site="test", allow_admin_wildcard=True)
+    models = load_models(CONFIG_PATH, site="test")
     assert "testadmin" in models.location("test").admin_users  # type: ignore[union-attr]
     assert "*" in models.location("test").admin_users  # type: ignore[union-attr]
 
 
-def test_admin_wildcard_disabled_by_default_fails_closed() -> None:
-    # The ["*"] wildcard must NOT take effect unless explicitly allowed, so a
-    # pod that booted with a wrong/defaulted site can't grant admin to
-    # everyone. The non-wildcard admins on the site are still honoured.
-    models = load_models(CONFIG_PATH, site="test")  # allow_admin_wildcard=False
-    admins = models.location("test").admin_users  # type: ignore[union-attr]
-    assert "*" not in admins
-    assert "testadmin" in admins
+@pytest.mark.parametrize("site", ["base", "tucson"])
+def test_an_admin_wildcard_is_honoured_as_written(site: str) -> None:
+    # An open site is open because its entry says so: no second switch has
+    # to agree, so a teststand whose values lack one still has its admins.
+    models = load_models(CONFIG_PATH, site=site)
+    assert models.locations
+    for loc in models.locations:
+        assert loc.admin_users == ["*"]
 
 
-def test_admin_wildcard_only_site_becomes_no_admins_when_disabled() -> None:
-    # A site whose admin_for is purely ["*"] (e.g. base) fails fully closed.
-    models = load_models(CONFIG_PATH, site="base")  # allow_admin_wildcard=False
+def test_only_the_open_sites_carry_the_admin_wildcard() -> None:
+    # The wildcard makes every signed-in user an admin, so a new one in the
+    # shipped file has to be a decision. ``local`` in particular sees the
+    # real USDF buckets, and names the dev proxy's user instead.
+    raw = yaml.safe_load(CONFIG_PATH.read_text())
+    open_sites = {site for site, users in raw["admin_for"].items() if "*" in users}
+    assert open_sites == {"base", "tucson", "test"}
+    models = load_models(CONFIG_PATH, site="local")
+    assert models.locations
+    for loc in models.locations:
+        assert loc.admin_users == ["localdev"]
+
+
+def test_a_site_with_no_admin_for_entry_has_no_admins() -> None:
+    models = load_models(CONFIG_PATH, site="gha")
+    assert models.locations
     for loc in models.locations:
         assert loc.admin_users == []
 

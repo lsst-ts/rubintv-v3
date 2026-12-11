@@ -97,11 +97,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     log.info("startup.begin", site=settings.site, version=__version__)
 
     models_path = _resolve_models_path(settings.models_path)
-    models = load_models(
-        models_path,
-        site=settings.site,
-        allow_admin_wildcard=settings.allow_admin_wildcard,
-    )
+    models = load_models(models_path, site=settings.site)
     s3 = S3ClientPool(models.locations, default_endpoint=settings.s3_endpoint_url)
     # Cold-init every client up front in parallel so the first poll cycle
     # (and the first API request that lands during it) doesn't pay the

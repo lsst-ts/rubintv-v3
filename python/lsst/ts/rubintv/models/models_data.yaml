@@ -11,7 +11,8 @@
 #
 # The `local` site mirrors the `usdf-k8s` topology — when running on a laptop
 # via SSH tunnels to the USDF embargo gateway, the same four locations are
-# visible. `gha` is the GitHub-Actions CI shape (also USDF-style).
+# visible. `gha` is the GitHub-Actions CI shape (also USDF-style). No site is
+# a default: a deployment that names none does not start.
 
 bucket_configurations:
   usdf-k8s: [summit-usdf, usdf, base-usdf, tucson-usdf]
@@ -633,11 +634,13 @@ admin_for:
       minhee51, sliang, ykang, echristensen, knapier, dzilkova, plago, leisert,
       nkhadka, kkelkar, pvenegas,
     ]
+  # "*" makes every signed-in user an admin. It is honoured as written, so
+  # keep it to sites that are meant to be open.
   base: ["*"]
   tucson: ["*"]
-  local: ["*"]
+  # The user the Vite dev proxy signs requests as (web/vite.config.ts).
+  local: [localdev]
   test: ["*", testadmin]
-  gha: ["*"]
 
 redis_detectors:
   - key: CLUSTER_STATUS_SFM_SET_0

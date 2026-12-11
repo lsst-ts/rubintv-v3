@@ -275,4 +275,4 @@ def test_trusted_origins_setting_lets_a_named_origin_in(
 
 
 def test_trusted_origins_default_to_none() -> None:
-    assert Settings().trusted_origin_list == []
+    assert Settings(site="test").trusted_origin_list == []
