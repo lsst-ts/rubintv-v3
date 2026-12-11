@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 522 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 524 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -415,8 +415,8 @@ Safe to skim.
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
   `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`,
-  `ff50460`, `97e1897`, `b290ce8`, `2e1e860`, `16ee94f`, and the commit
-  that noted the leftovers removed.
+  `ff50460`, `97e1897`, `b290ce8`, `2e1e860`, `16ee94f`, `dd57dd6`, and
+  the commit that noted the config error's join.
 
 ---
 
@@ -1832,6 +1832,11 @@ loader refuses" at the end of `tests/test_config.py`.
   camera name in the top-level `metadata_columns` or `locked_columns`
   that no camera has is skipped. The operator guide has "The cameras
   and locations file"
+- `e4d8720` (later) Write the config error's join the way black does.
+  Jenkins' black wraps a conditional expression that spans lines inside
+  a generator in parentheses and failed the build on `_validate` in
+  `config/loader.py`; ruff's formatter accepts either form. Formatting
+  only
 
 ### 71. What the producer writes, read as it is written
 The same review set the app beside `rubintv_production` and listed
