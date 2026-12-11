@@ -182,21 +182,41 @@ def ws_client(settings: Settings):  # type: ignore[no-untyped-def]
             yield client, s3
 
 
-def test_ws_subscribe_gets_snapshot(ws_client) -> None:  # type: ignore[no-untyped-def]
+CAMERA_SUB = {"topic": "camera", "location": "test", "camera": "lsstcam"}
+
+
+def _subscribe_camera(ws: Any, **extra: str) -> None:
+    """Subscribe to the camera topic and wait until the server has.
+
+    A camera subscription is answered with nothing, so there is no frame of
+    its own to wait for. Frames are handled in order: once the admin topic's
+    snapshot is back, the camera subscription sent before it is registered.
+    The connection is left on the admin topic too.
+    """
+    ws.send_json({"action": "subscribe", **CAMERA_SUB, **extra})
+    ws.send_json({"action": "subscribe", "topic": "admin", "location": ""})
+    assert ws.receive_json()["type"] == "controlReadback"
+
+
+def test_ws_camera_topic_signals_without_a_snapshot(
+    ws_client: tuple[TestClient, Any],
+) -> None:
+    # Camera views load over REST; the topic only says what changed, so
+    # subscribing sends nothing. The first frame back is the admin topic's
+    # snapshot (inside the helper), and the next is the change.
     client, _ = ws_client
+    state = client.app.state.app_state  # type: ignore[attr-defined]
     with client.websocket_connect("/ws") as ws:
-        ws.send_json(
-            {
-                "action": "subscribe",
-                "topic": "camera",
-                "location": "test",
-                "camera": "lsstcam",
-            }
-        )
-        # The server sends the current snapshot immediately on subscribe.
-        msg = ws.receive_json()
-        assert msg["type"] == "channelData"
-        assert msg["camera"] == "lsstcam"
+        _subscribe_camera(ws)
+        state.store.bus.publish(StoreChange("channelData", "test", "lsstcam", DATE))
+        assert ws.receive_json() == {
+            "type": "channelData",
+            "location": "test",
+            "camera": "lsstcam",
+            "date": DATE,
+            "data": None,
+            "message": None,
+        }
 
 
 def test_a_read_that_gets_nothing_fails_the_test(
@@ -213,8 +233,8 @@ def test_a_read_that_gets_nothing_fails_the_test(
         with pytest.raises(AssertionError, match="nothing arrived on the WebSocket"):
             ws.receive_json()
         # The connection is still good afterwards.
-        ws.send_json({"action": "subscribe", **CAMERA_SUB})
-        assert ws.receive_json()["type"] == "channelData"
+        ws.send_json({"action": "subscribe", "topic": "admin", "location": ""})
+        assert ws.receive_json()["type"] == "controlReadback"
 
 
 def test_ws_detectors_snapshot_and_delta(ws_client) -> None:  # type: ignore[no-untyped-def]
@@ -311,15 +331,7 @@ def test_ws_calendar_update_delivered_and_pump_survives(ws_client) -> None:  # t
     client, _ = ws_client
     state = client.app.state.app_state
     with client.websocket_connect("/ws") as ws:
-        ws.send_json(
-            {
-                "action": "subscribe",
-                "topic": "camera",
-                "location": "test",
-                "camera": "lsstcam",
-            }
-        )
-        assert ws.receive_json()["type"] == "channelData"  # subscribe snapshot
+        _subscribe_camera(ws)
 
         state.store.bus.publish(StoreChange("calendarUpdate", "test", "lsstcam", DATE))
         upd = ws.receive_json()
@@ -385,20 +397,9 @@ def test_connection_deregistered_when_handler_is_cancelled() -> None:
         with PrefixedTestClient(app) as client:
             manager = app.state.app_state.ws.manager
             with client.websocket_connect("/ws") as ws:
-                ws.send_json(
-                    {
-                        "action": "subscribe",
-                        "topic": "camera",
-                        "location": "test",
-                        "camera": "lsstcam",
-                    }
-                )
-                ws.receive_json()
+                _subscribe_camera(ws)
                 assert manager.connection_count == 1
             assert manager.connection_count == 0
-
-
-CAMERA_SUB = {"topic": "camera", "location": "test", "camera": "lsstcam"}
 
 
 class _LogRecorder:
@@ -437,8 +438,7 @@ def test_ws_pump_survives_changes_it_cannot_deliver(
 
     monkeypatch.setattr(state.detectors, "all", unreadable)
     with client.websocket_connect("/ws") as ws:
-        ws.send_json({"action": "subscribe", **CAMERA_SUB})
-        assert ws.receive_json()["type"] == "channelData"
+        _subscribe_camera(ws)
         state.store.bus.publish(
             StoreChange("noSuchChange", "test", "lsstcam", DATE)  # type: ignore[arg-type]
         )
@@ -495,8 +495,7 @@ def test_ws_unsubscribe_stops_updates(ws_client: tuple[TestClient, Any]) -> None
     client, _ = ws_client
     state = client.app.state.app_state  # type: ignore[attr-defined]
     with client.websocket_connect("/ws") as ws:
-        ws.send_json({"action": "subscribe", **CAMERA_SUB})
-        assert ws.receive_json()["type"] == "channelData"
+        _subscribe_camera(ws)
         ws.send_json({"action": "unsubscribe", **CAMERA_SUB})
         ws.send_json({"action": "subscribe", "topic": "admin", "location": ""})
         assert ws.receive_json()["type"] == "controlReadback"
@@ -514,8 +513,7 @@ def test_ws_metadata_change_is_a_hint_that_carries_no_rows(
     client, _ = ws_client
     state = client.app.state.app_state  # type: ignore[attr-defined]
     with client.websocket_connect("/ws") as ws:
-        ws.send_json({"action": "subscribe", **CAMERA_SUB})
-        assert ws.receive_json()["type"] == "channelData"
+        _subscribe_camera(ws)
         state.store.bus.publish(StoreChange("metadata", "test", "lsstcam", DATE))
         assert ws.receive_json() == {
             "type": "metadata",
@@ -534,13 +532,13 @@ def test_ws_frames_from_a_page_loaded_before_the_stream_went_are_harmless(
     # the cue to stream that date's metadata) and sends "refresh" on every
     # rewrite. The first still subscribes it; the second is refused politely.
     client, _ = ws_client
+    state = client.app.state.app_state  # type: ignore[attr-defined]
     with client.websocket_connect("/ws") as ws:
-        ws.send_json({"action": "subscribe", **CAMERA_SUB, "date": DATE})
-        assert ws.receive_json()["type"] == "channelData"
+        _subscribe_camera(ws, date=DATE)
         ws.send_json({"action": "refresh", **CAMERA_SUB, "date": DATE})
         assert ws.receive_json()["type"] == "error"
-        ws.send_json({"action": "subscribe", "topic": "admin", "location": ""})
-        assert ws.receive_json()["type"] == "controlReadback"
+        state.store.bus.publish(StoreChange("dayChange", "test", "lsstcam", DATE))
+        assert ws.receive_json()["type"] == "dayChange"
 
 
 def test_ws_quiet_connection_is_sent_heartbeats(
@@ -560,10 +558,10 @@ def test_ws_quiet_connection_is_sent_heartbeats(
             "data": None,
             "message": None,
         }
-        ws.send_json({"action": "subscribe", **CAMERA_SUB})
+        ws.send_json({"action": "subscribe", "topic": "admin", "location": ""})
         while (msg := ws.receive_json())["type"] == "heartbeat":
             pass
-        assert msg["type"] == "channelData"
+        assert msg["type"] == "controlReadback"
 
 
 async def test_ws_service_stop_before_start_is_a_no_op() -> None:
@@ -589,8 +587,7 @@ def test_ws_client_that_falls_behind_is_closed_and_can_reconnect(
             state.store.bus.publish(StoreChange("dayChange", "test", "lsstcam", DATE))
 
     with client.websocket_connect("/ws") as ws:
-        ws.send_json({"action": "subscribe", **CAMERA_SUB})
-        assert ws.receive_json()["type"] == "channelData"
+        _subscribe_camera(ws)
         client.portal.call(burst)  # type: ignore[union-attr]
         # Forgotten first, so the reads below are sure to end in the close
         # and can't wait for ever on frames that were never queued.
@@ -605,8 +602,7 @@ def test_ws_client_that_falls_behind_is_closed_and_can_reconnect(
         assert closed.value.code == 1013
 
     with client.websocket_connect("/ws") as ws:
-        ws.send_json({"action": "subscribe", **CAMERA_SUB})
-        assert ws.receive_json()["type"] == "channelData"
+        _subscribe_camera(ws)
 
 
 class _StuckSocket:
