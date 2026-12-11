@@ -28,18 +28,24 @@ tag; a mismatch or any corruption discards that slice and it is rebuilt
 from S3. Missing cache dir disables caching silently.
 
     {cache_dir}/v2/{location}/{camera}/{date}.json
+
+The index belongs to the event loop and the file writes to worker threads,
+so a slice crosses between them as plain data: ``SliceWriter`` encodes it on
+the loop (``encode_slice``) and a thread gets only the result.
 """
 
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import os
 import shutil
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NewType
 
 from lsst.ts.rubintv.data.events import SeqNum
 from lsst.ts.rubintv.data.index import DateIndex, ExtInfo, PerDayRef
@@ -53,6 +59,19 @@ log = get_logger(__name__)
 # bump discards older slices — by design they cost a cold rescan, never a
 # migration.
 CACHE_VERSION = "v3"
+
+EncodedSlice = NewType("EncodedSlice", dict[str, object])
+"""One date's index as ``encode_slice`` leaves it: built-in containers that
+share nothing with the index they were made from."""
+
+SliceKey = tuple[str, str, str]
+"""``(location, camera, date)``."""
+
+# How many slices go to a worker thread at once. Each batch is encoded in one
+# step on the loop (about 2 ms for a 30,000-entry slice, far less for most)
+# and written in one hop; anything else with a slice to write or delete waits
+# for the batch in hand, so it is kept short.
+_WRITE_BATCH = 16
 
 
 def brief_error(exc: OSError, root: Path) -> str:
@@ -98,20 +117,32 @@ class DiskCache:
         assert self._root is not None
         return self._root / location / camera / f"{date}.json"
 
-    def write(self, location: str, camera: str, date: str, index: DateIndex) -> None:
-        """Persist one date's index slice. Failures are non-fatal."""
+    def write(
+        self, location: str, camera: str, date: str, encoded: EncodedSlice
+    ) -> None:
+        """Persist one date's index slice. Failures are non-fatal.
+
+        Takes the slice encoded, not the ``DateIndex``: this runs on a worker
+        thread, and the index is the event loop's to read (see
+        ``SliceWriter``).
+        """
         if self._root is None:
             return
         path = self._path(location, camera, date)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(_encode(index)))
+            tmp.write_text(json.dumps(encoded))
             tmp.replace(path)  # atomic swap
         except OSError as exc:
             # PVC write failure mid-run must not crash the app.
             self.write_error = brief_error(exc, self._root.parent)
             log.warning("cache.write.failed", path=str(path), error=str(exc))
+        except Exception as exc:  # noqa: BLE001 - the cache is best-effort
+            # Not the volume's doing, so not expected; but one slice that
+            # won't write mustn't take the rest of its batch with it.
+            self.write_error = f"{type(exc).__name__}: {exc}"
+            log.exception("cache.write.error", path=str(path))
         else:
             self.write_error = None
 
@@ -169,6 +200,64 @@ class DiskCache:
                 continue
             result.setdefault((location, camera), {})[date] = index
         return result
+
+
+class SliceWriter:
+    """Keeps a ``DiskCache`` up to date with the index, from the event loop.
+
+    The file I/O blocks, so it runs on worker threads, a batch of slices to
+    a hop. What crosses to the thread is each slice already encoded: a
+    ``DateIndex`` is mutated on the loop as listings are applied, and a
+    thread that read one while that happened would fail part way through it
+    ("dictionary changed size during iteration") or write a slice that never
+    existed.
+
+    One batch is written or deleted at a time. An encoded slice is a copy,
+    and without that order an older copy could land on a newer one, or on a
+    slice deleted since, and stay until the slice next changed.
+
+    ``lookup`` is ``EventStore.date_index``.
+    """
+
+    def __init__(
+        self, cache: DiskCache, lookup: Callable[[str, str, str], DateIndex | None]
+    ) -> None:
+        self._cache = cache
+        self._lookup = lookup
+        self._io = asyncio.Lock()
+
+    async def write(self, keys: Iterable[SliceKey]) -> None:
+        """Persist the named slices as the index has them now. One the index
+        no longer holds is skipped: its deletion is ``delete``'s to do."""
+        if not self._cache.enabled:
+            return
+        for batch in itertools.batched(keys, _WRITE_BATCH):
+            async with self._io:
+                # Nothing is awaited between the encoding and the hop, so the
+                # batch is the index at one moment, and no later one can be
+                # written ahead of it.
+                encoded = [
+                    (key, encode_slice(index))
+                    for key in batch
+                    if (index := self._lookup(*key)) is not None
+                ]
+                await asyncio.to_thread(self._write, encoded)
+
+    async def delete(self, keys: Iterable[SliceKey]) -> None:
+        """Remove the named slices' files."""
+        if not self._cache.enabled:
+            return
+        gone = list(keys)
+        async with self._io:
+            await asyncio.to_thread(self._delete, gone)
+
+    def _write(self, batch: list[tuple[SliceKey, EncodedSlice]]) -> None:
+        for key, encoded in batch:
+            self._cache.write(*key, encoded)
+
+    def _delete(self, keys: list[SliceKey]) -> None:
+        for key in keys:
+            self._cache.delete(*key)
 
 
 @dataclass(frozen=True)
@@ -345,8 +434,14 @@ class CacheInspector:
         return time.monotonic() - self._check_started
 
 
-def _encode(index: DateIndex) -> dict[str, object]:
-    return {
+def encode_slice(index: DateIndex) -> EncodedSlice:
+    """A date's index as plain data, ready for ``DiskCache.write``.
+
+    Call it on the event loop, where the index is safe to read. Every
+    container in the result is new, so it can go to a thread while the index
+    goes on changing.
+    """
+    encoded: dict[str, object] = {
         "version": CACHE_VERSION,
         "channels": {ch: sorted(seqs, key=str) for ch, seqs in index.channels.items()},
         "extensions": {
@@ -361,6 +456,7 @@ def _encode(index: DateIndex) -> dict[str, object]:
         "has_metadata": index.has_metadata,
         "metadata_etag": index.metadata_etag,
     }
+    return EncodedSlice(encoded)
 
 
 def _decode(raw: dict[str, Any]) -> DateIndex:

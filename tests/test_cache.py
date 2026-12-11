@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import threading
@@ -36,9 +37,13 @@ from lsst.ts.rubintv.data.cache import (
     CacheInspector,
     DirReport,
     DiskCache,
+    EncodedSlice,
     EntryUsage,
+    SliceKey,
+    SliceWriter,
     brief_error,
     dir_usage,
+    encode_slice,
 )
 from lsst.ts.rubintv.data.index import DateIndex, ExtInfo, PerDayRef
 
@@ -58,7 +63,7 @@ def sample_index() -> DateIndex:
 def test_disabled_when_no_dir() -> None:
     cache = DiskCache(None)
     assert cache.enabled is False
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())  # no-op
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))  # no-op
     assert cache.load_all() == {}
 
 
@@ -70,13 +75,13 @@ def test_disabled_when_dir_unusable(tmp_path: Path) -> None:
     blocker.write_text("a file where the cache dir should go")
     cache = DiskCache(blocker / "cache")
     assert cache.enabled is False
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())  # no-op
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))  # no-op
     assert cache.load_all() == {}
 
 
 def test_round_trip(tmp_path: Path) -> None:
     cache = DiskCache(tmp_path)
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
 
     loaded = cache.load_all()
     idx = loaded[("local", "lsstcam")]["2026-04-10"]
@@ -98,7 +103,7 @@ def test_slice_without_night_report_etags_loads_with_none(tmp_path: Path) -> Non
     # Slices written before the night report's ETags were kept: the keys
     # load, and the first listing supplies the ETags.
     cache = DiskCache(tmp_path)
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
     (path,) = (tmp_path / CACHE_VERSION).glob("*/*/*.json")
     raw = json.loads(path.read_text())
     del raw["night_report_etags"]
@@ -112,8 +117,10 @@ def test_slice_without_has_metadata_infers_it_from_the_etag(tmp_path: Path) -> N
     # Slices written before has_metadata held an ETag only where the date had
     # metadata, so a warm start must not forget it (or re-announce it).
     cache = DiskCache(tmp_path)
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
-    cache.write("local", "lsstcam", "2026-04-11", DateIndex(channels={"c": {1}}))
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
+    cache.write(
+        "local", "lsstcam", "2026-04-11", encode_slice(DateIndex(channels={"c": {1}}))
+    )
     for path in (tmp_path / CACHE_VERSION).glob("*/*/*.json"):
         raw = json.loads(path.read_text())
         del raw["has_metadata"]
@@ -125,7 +132,7 @@ def test_slice_without_has_metadata_infers_it_from_the_etag(tmp_path: Path) -> N
 
 def test_corrupt_file_is_skipped(tmp_path: Path) -> None:
     cache = DiskCache(tmp_path)
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
     # Corrupt the slice.
     bad = next((tmp_path / CACHE_VERSION).glob("*/*/*.json"))
     bad.write_text("{not json")
@@ -137,7 +144,7 @@ def test_version_mismatch_skipped(tmp_path: Path) -> None:
     # The slice is whole and would load: only its version says it was written
     # to another layout, whose fields may not mean what this one's do.
     cache = DiskCache(tmp_path)
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
     assert cache.load_all() != {}
     slice_path = next((tmp_path / CACHE_VERSION).glob("*/*/*.json"))
     raw = json.loads(slice_path.read_text())
@@ -155,7 +162,7 @@ def test_a_write_that_fails_part_way_leaves_the_slice_it_had(
     # date from the bucket again. The new text goes to a file of its own
     # and takes the slice's place only once it is all there.
     cache = DiskCache(tmp_path)
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
     before = cache.load_all()
     write_text = Path.write_text
 
@@ -166,7 +173,7 @@ def test_a_write_that_fails_part_way_leaves_the_slice_it_had(
     monkeypatch.setattr(Path, "write_text", cut_short)
     grown = sample_index()
     grown.channels["witness_detector"].add(6)
-    cache.write("local", "lsstcam", "2026-04-10", grown)
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(grown))
     monkeypatch.undo()
 
     assert cache.write_error is not None
@@ -179,7 +186,7 @@ def test_wrong_shape_file_is_skipped(tmp_path: Path) -> None:
     # the lifespan, so a bad slice must cost a cold rescan, never a
     # crash-looping pod.
     cache = DiskCache(tmp_path)
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
     bad = next((tmp_path / CACHE_VERSION).glob("*/*/*.json"))
     bad.write_text(
         f'{{"version": "{CACHE_VERSION}", "channels": {{"c": 5}}, '
@@ -190,8 +197,8 @@ def test_wrong_shape_file_is_skipped(tmp_path: Path) -> None:
 
 def test_clear_removes_all_slices(tmp_path: Path) -> None:
     cache = DiskCache(tmp_path)
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
-    cache.write("local", "lsstcam", "2026-04-09", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
+    cache.write("local", "lsstcam", "2026-04-09", encode_slice(sample_index()))
     assert len(cache.load_all()[("local", "lsstcam")]) == 2
 
     removed = cache.clear()
@@ -205,8 +212,8 @@ def test_clear_disabled_is_noop() -> None:
 
 def test_delete_removes_one_slice(tmp_path: Path) -> None:
     cache = DiskCache(tmp_path)
-    cache.write("local", "auxtel", "1970-01-01", sample_index())
-    cache.write("local", "auxtel", "2026-04-10", sample_index())
+    cache.write("local", "auxtel", "1970-01-01", encode_slice(sample_index()))
+    cache.write("local", "auxtel", "2026-04-10", encode_slice(sample_index()))
     cache.delete("local", "auxtel", "1970-01-01")
     remaining = cache.load_all()[("local", "auxtel")]
     assert set(remaining) == {"2026-04-10"}
@@ -216,7 +223,7 @@ def test_delete_missing_slice_is_noop(tmp_path: Path) -> None:
     # Deleting an already-gone slice must not raise (idempotent eviction),
     # isn't reported as a failure, and leaves the slices that are there.
     cache = DiskCache(tmp_path)
-    cache.write("local", "auxtel", "2026-04-10", sample_index())
+    cache.write("local", "auxtel", "2026-04-10", encode_slice(sample_index()))
     cache.delete("local", "auxtel", "1970-01-01")
     assert cache.write_error is None
     assert set(cache.load_all()[("local", "auxtel")]) == {"2026-04-10"}
@@ -232,7 +239,7 @@ def test_a_failed_write_is_not_fatal(tmp_path: Path) -> None:
     cache = DiskCache(tmp_path)
     (tmp_path / CACHE_VERSION / "local").mkdir(parents=True)
     (tmp_path / CACHE_VERSION / "local" / "lsstcam").write_text("not a dir")
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
     assert cache.load_all() == {}
 
 
@@ -243,11 +250,11 @@ def test_the_last_write_or_delete_to_fail_is_remembered(tmp_path: Path) -> None:
     assert cache.write_error is None
     (tmp_path / CACHE_VERSION / "local").mkdir(parents=True)
     (tmp_path / CACHE_VERSION / "local" / "lsstcam").write_text("not a dir")
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
     # Where it failed is given from the cache dir, not the filesystem root.
     assert cache.write_error is not None
     assert cache.write_error.endswith(f": {CACHE_VERSION}/local/lsstcam")
-    cache.write("local", "auxtel", "2026-04-10", sample_index())
+    cache.write("local", "auxtel", "2026-04-10", encode_slice(sample_index()))
     assert cache.write_error is None
 
     stuck = tmp_path / CACHE_VERSION / "local" / "auxtel" / "2026-04-11.json"
@@ -263,13 +270,184 @@ def test_failed_deletes_are_not_fatal(tmp_path: Path) -> None:
     # logged and skipped by both the per-date evict and the admin flush,
     # which still removes everything else.
     cache = DiskCache(tmp_path)
-    cache.write("local", "lsstcam", "2026-04-10", sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
     stuck = tmp_path / CACHE_VERSION / "local" / "lsstcam" / "2026-04-11.json"
     stuck.mkdir()
     cache.delete("local", "lsstcam", "2026-04-11")
     assert cache.clear() == 1
     assert stuck.is_dir()
     assert cache.load_all() == {}
+
+
+def test_a_write_that_fails_for_no_fault_of_the_volume_is_not_fatal(
+    tmp_path: Path,
+) -> None:
+    # A slice that won't serialise is a bug, not the volume. It still costs
+    # only itself: the thread writing a batch goes on to the next, and the
+    # Status page says what happened.
+    cache = DiskCache(tmp_path)
+    unwritable = EncodedSlice({"channels": {1, 2}})  # json has no sets
+    cache.write("local", "lsstcam", "2026-04-10", unwritable)
+    assert cache.write_error is not None
+    assert cache.write_error.startswith("TypeError: ")
+    assert cache.load_all() == {}
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
+    assert cache.write_error is None
+
+
+# -- SliceWriter: the index is the loop's, the file I/O a thread's ---------
+
+KEY = ("local", "lsstcam", "2026-04-10")
+
+
+class _Index:
+    """Stands in for the store: the slices a writer can look up, and how
+    many times it has."""
+
+    def __init__(self, slices: dict[tuple[str, str, str], DateIndex]) -> None:
+        self.slices = slices
+        self.lookups = 0
+
+    def lookup(self, location: str, camera: str, date: str) -> DateIndex | None:
+        self.lookups += 1
+        return self.slices.get((location, camera, date))
+
+
+class _HeldWriter(SliceWriter):
+    """A writer whose first worker thread waits, before it does anything,
+    until it is released. The rest go straight through."""
+
+    def __init__(self, cache: DiskCache, index: _Index) -> None:
+        super().__init__(cache, index.lookup)
+        self.begun = threading.Event()
+        self.release = threading.Event()
+
+    def _hold(self) -> None:
+        if not self.begun.is_set():
+            self.begun.set()
+            assert self.release.wait(30)
+
+    def _write(self, batch: list[tuple[SliceKey, EncodedSlice]]) -> None:
+        self._hold()
+        super()._write(batch)
+
+    def _delete(self, keys: list[SliceKey]) -> None:
+        self._hold()
+        super()._delete(keys)
+
+    async def in_hand(self) -> None:
+        """Wait until a thread has the first write or delete."""
+        assert await asyncio.to_thread(self.begun.wait, 30)
+
+
+async def _loop_turns() -> None:
+    """Let anything that can run on the loop without a thread do so."""
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+async def test_the_writer_persists_the_slices_the_index_holds(tmp_path: Path) -> None:
+    # More than one batch, and a key the index no longer has: a date dropped
+    # between a scan asking for the write and the write being made.
+    dates = [f"2026-03-{day:02d}" for day in range(1, 31)]
+    held = {("local", "lsstcam", date): sample_index() for date in dates}
+    index = _Index(held)
+    cache = DiskCache(tmp_path)
+    assert len(dates) > 2 * cache_mod._WRITE_BATCH - 3
+
+    await SliceWriter(cache, index.lookup).write([*held, ("local", "lsstcam", "x")])
+
+    assert cache.load_all() == {
+        ("local", "lsstcam"): dict(zip(dates, held.values(), strict=True))
+    }
+
+
+async def test_a_slice_is_encoded_before_a_thread_has_it(tmp_path: Path) -> None:
+    # The index is mutated on the loop as listings arrive. A thread that
+    # read one meanwhile failed with "dictionary changed size during
+    # iteration", or wrote a slice the index never held. So what the thread
+    # gets is a copy made on the loop: a change to the index once the thread
+    # has its batch doesn't reach the file.
+    slice_ = sample_index()
+    asked_for = copy.deepcopy(slice_)
+    cache = DiskCache(tmp_path)
+    writer = _HeldWriter(cache, _Index({KEY: slice_}))
+    job = asyncio.create_task(writer.write([KEY]))
+    await writer.in_hand()
+
+    slice_.channels["a_new_channel"] = {1}
+    slice_.channels["witness_detector"].add(9)
+    slice_.extensions["witness_detector"].exceptions[9] = "jpg"
+    writer.release.set()
+    await job
+
+    assert cache.load_all() == {("local", "lsstcam"): {"2026-04-10": asked_for}}
+
+
+async def test_a_slice_is_not_encoded_while_another_write_is_in_hand(
+    tmp_path: Path,
+) -> None:
+    # An encoded slice is a copy, so two writes of one slice under way at
+    # once could land in either order, and the older copy stay on disk. The
+    # second isn't encoded until the first is written.
+    index = _Index({KEY: sample_index()})
+    cache = DiskCache(tmp_path)
+    writer = _HeldWriter(cache, index)
+    first = asyncio.create_task(writer.write([KEY]))
+    await writer.in_hand()
+
+    index.slices[KEY].channels["witness_detector"].add(9)
+    second = asyncio.create_task(writer.write([KEY]))
+    await _loop_turns()
+    assert index.lookups == 1
+
+    writer.release.set()
+    await asyncio.gather(first, second)
+    assert index.lookups == 2
+    assert cache.load_all() == {("local", "lsstcam"): {"2026-04-10": index.slices[KEY]}}
+
+
+async def test_a_slice_is_not_written_while_a_delete_is_in_hand(
+    tmp_path: Path,
+) -> None:
+    # A date pruned and then found again: the delete is slow, and the write
+    # that follows must not be made first and then deleted.
+    index = _Index({KEY: sample_index()})
+    cache = DiskCache(tmp_path)
+    writer = _HeldWriter(cache, index)
+    gone = asyncio.create_task(writer.delete([KEY]))
+    await writer.in_hand()
+
+    back = asyncio.create_task(writer.write([KEY]))
+    await _loop_turns()
+    assert index.lookups == 0
+
+    writer.release.set()
+    await asyncio.gather(gone, back)
+    assert cache.load_all() == {("local", "lsstcam"): {"2026-04-10": index.slices[KEY]}}
+
+
+async def test_the_writer_deletes_the_slices_named(tmp_path: Path) -> None:
+    other = ("local", "lsstcam", "2026-04-11")
+    index = _Index({KEY: sample_index(), other: sample_index()})
+    cache = DiskCache(tmp_path)
+    writer = SliceWriter(cache, index.lookup)
+    await writer.write([KEY, other])
+
+    await writer.delete({KEY})
+
+    assert cache.load_all() == {
+        ("local", "lsstcam"): {"2026-04-11": index.slices[other]}
+    }
+
+
+async def test_the_writer_does_nothing_without_a_cache() -> None:
+    # No cache dir: nothing is encoded, and no thread is asked to do nothing.
+    index = _Index({KEY: sample_index()})
+    writer = SliceWriter(DiskCache(None), index.lookup)
+    await writer.write([KEY])
+    await writer.delete([KEY])
+    assert index.lookups == 0
 
 
 def test_dir_usage_sizes_each_top_level_entry(tmp_path: Path) -> None:
@@ -367,7 +545,9 @@ def test_dir_usage_notes_a_directory_it_cannot_list(
 
 
 def test_inspect_reports_what_the_dir_allows(tmp_path: Path) -> None:
-    DiskCache(tmp_path).write("local", "lsstcam", "2026-04-10", sample_index())
+    DiskCache(tmp_path).write(
+        "local", "lsstcam", "2026-04-10", encode_slice(sample_index())
+    )
     report = cache_mod._inspect(tmp_path)
     assert report.unreadable is None
     assert report.writable is True
@@ -408,7 +588,9 @@ class _Held:
 
 
 async def test_the_inspector_reports_the_check_and_the_sizes(tmp_path: Path) -> None:
-    DiskCache(tmp_path).write("local", "lsstcam", "2026-04-10", sample_index())
+    DiskCache(tmp_path).write(
+        "local", "lsstcam", "2026-04-10", encode_slice(sample_index())
+    )
     report = await CacheInspector().report(tmp_path, 5.0, 60.0)
     assert report is not None
     assert [(e.path.name, e.files) for e in report.entries] == [(CACHE_VERSION, 1)]

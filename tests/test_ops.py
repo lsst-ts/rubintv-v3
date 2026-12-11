@@ -48,6 +48,7 @@ from lsst.ts.rubintv.data.cache import (
     CacheInspector,
     DirReport,
     DiskCache,
+    encode_slice,
 )
 from lsst.ts.rubintv.data.dayobs import get_current_day_obs
 from lsst.ts.rubintv.data.index import DateIndex
@@ -516,7 +517,10 @@ def test_full_sweep_evicts_cached_dates_the_bucket_lost(
     # both the store and the cache file drop it, or the next warm start would
     # offer it again. Dry-run reconciliation only reports what it would drop.
     DiskCache(tmp_path).write(
-        "test", "lsstcam", "2025-01-01", DateIndex(channels={"witness_detector": {1}})
+        "test",
+        "lsstcam",
+        "2025-01-01",
+        encode_slice(DateIndex(channels={"witness_detector": {1}})),
     )
     stale = tmp_path / CACHE_VERSION / "test" / "lsstcam" / "2025-01-01.json"
     with run_app(

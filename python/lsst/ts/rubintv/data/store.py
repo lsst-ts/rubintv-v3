@@ -36,9 +36,17 @@ filename. Callers must pass the scope their listing actually covered
 (:class:`ScanScope`), so a single-date listing can never prune dates it
 didn't examine.
 
-Concurrency: a poller writes while the API reads. A per-``(loc, cam)``
-asyncio lock guards mutations; reads take copies of the small index slices
-they need, so the API never observes a half-applied update.
+Concurrency: the store belongs to the event loop, and nothing here locks.
+Every mutation and every read is made on the loop's thread, and neither
+``_mutate`` nor ``reconcile`` awaits, so an event, or a reconcile, is applied
+whole before anything else runs. A batch is not: ``apply`` yields between
+events, and a reader may see part of one. ``date_index`` and ``snapshot``
+hand back the live ``DateIndex`` objects, not copies, so a caller takes what
+it needs from one before it next awaits, and passes nothing of it to a
+thread: the API handlers that read the store are ``async`` for that reason,
+and the cache encodes a slice on the loop before a thread writes it
+(``cache.SliceWriter``). The listings and file writes that do run on worker
+threads never touch the store from there.
 """
 
 from __future__ import annotations
@@ -111,7 +119,6 @@ class EventStore:
         self._dates: dict[LocCam, dict[str, DateIndex]] = defaultdict(dict)
         # (loc, cam) -> sorted set of dates (calendar)
         self._calendar: dict[LocCam, set[str]] = defaultdict(set)
-        self._locks: dict[LocCam, asyncio.Lock] = defaultdict(asyncio.Lock)
         # When set, reconcile() computes and logs what it *would* remove but
         # leaves the index untouched. Lets a deployment be observed against a
         # live bucket before deletion is trusted; see reconcile().
@@ -135,17 +142,18 @@ class EventStore:
             self._calendar[loc_cam] = set(dates.keys())
 
     def snapshot(self) -> dict[LocCam, dict[str, DateIndex]]:
-        """Return the full index, for persistence."""
+        """Return the full index, for persistence. The dicts are copies; the
+        ``DateIndex`` objects in them are the live ones."""
         return {loc_cam: dict(dates) for loc_cam, dates in self._dates.items()}
 
     def clear(self) -> None:
         """Drop every indexed slice and calendar entry.
 
         Used by the admin 'flush historical cache' action: after this the
-        store is empty and a triggered rescan cold-rebuilds it from S3. The
-        per-(loc, cam) locks are retained (they're cheap and may be held by an
-        in-flight apply); only the data is cleared. Callers that also want the
-        live UI to refresh should publish a calendar/dayChange afterwards.
+        store is empty and a triggered rescan cold-rebuilds it from S3. An
+        apply that had yielded part way through a batch carries on into the
+        emptied store. Callers that also want the live UI to refresh should
+        publish a calendar/dayChange afterwards.
         """
         self._dates.clear()
         self._calendar.clear()
@@ -166,10 +174,11 @@ class EventStore:
     async def apply(self, events: list[ObjectEvent]) -> set[tuple[str, str, str]]:
         """Apply a batch of object events and publish resulting changes.
 
-        Batched so a poll cycle's worth of changes are applied under the
-        lock once per affected (loc, cam), and duplicate StoreChanges are
-        coalesced before publishing. Only an event that actually altered the
-        index publishes: the poller re-lists everything every cycle, so an
+        Batched so a poll cycle's worth of changes publish together, with
+        duplicate StoreChanges coalesced first. Each event is applied whole,
+        but a long batch yields to the loop as it goes, so a reader may see
+        it part-applied. Only an event that actually altered the index
+        publishes: the poller re-lists everything every cycle, so an
         unchanged listing must be silent or every subscribed tab would
         refetch each second.
 
@@ -210,8 +219,7 @@ class EventStore:
                 and change.date is not None
                 and not self.has_night_report(*loc_cam, change.date)
             )
-            async with self._locks[loc_cam]:
-                altered = self._mutate(event.kind, loc_cam, event)
+            altered = self._mutate(event.kind, loc_cam, event)
             if altered and change is not None:
                 changes.add(change)
                 if first_report:
@@ -367,42 +375,41 @@ class EventStore:
 
         Publishes a ``calendarUpdate`` per dropped date so listeners refresh,
         and returns the dropped and surviving-but-changed dates so the caller
-        can evict or rewrite their cache slices. Takes the per-(loc, cam)
-        lock, like ``apply``.
+        can evict or rewrite their cache slices. It awaits nothing, so no
+        reader sees a camera part-reconciled.
         """
         wanted = _index_keys(observed)
         dropped: set[str] = set()
         changed: set[str] = set()
-        async with self._locks[loc_cam]:
-            dates = self._dates.get(loc_cam)
-            if not dates:
-                return ReconcileResult(dropped=set(), changed=set())
-            for date in list(dates):
-                if not scope.covers(date) or date in scope.protect:
-                    continue
-                idx = dates[date]
-                stale = _stale_entries(idx, wanted.get(date, _EMPTY_SLICE))
-                if stale.is_empty:
-                    continue
-                # Log before mutating, so a crash mid-apply still leaves a
-                # record of what was about to go.
-                log.info(
-                    "store.reconcile.stale",
-                    location=loc_cam[0],
-                    camera=loc_cam[1],
-                    date=date,
-                    entries=stale.total,
-                    dry_run=self._dry_run,
-                    **stale.summary(),
-                )
-                if self._dry_run:
-                    continue
-                _apply_stale(idx, stale)
-                changed.add(date)
-                if idx.is_empty:
-                    del dates[date]
-                    self._calendar[loc_cam].discard(date)
-                    dropped.add(date)
+        dates = self._dates.get(loc_cam)
+        if not dates:
+            return ReconcileResult(dropped=set(), changed=set())
+        for date in list(dates):
+            if not scope.covers(date) or date in scope.protect:
+                continue
+            idx = dates[date]
+            stale = _stale_entries(idx, wanted.get(date, _EMPTY_SLICE))
+            if stale.is_empty:
+                continue
+            # Log before mutating, so a crash mid-apply still leaves a
+            # record of what was about to go.
+            log.info(
+                "store.reconcile.stale",
+                location=loc_cam[0],
+                camera=loc_cam[1],
+                date=date,
+                entries=stale.total,
+                dry_run=self._dry_run,
+                **stale.summary(),
+            )
+            if self._dry_run:
+                continue
+            _apply_stale(idx, stale)
+            changed.add(date)
+            if idx.is_empty:
+                del dates[date]
+                self._calendar[loc_cam].discard(date)
+                dropped.add(date)
         for date in dropped:
             log.info(
                 "store.reconcile.date_dropped",
@@ -424,7 +431,7 @@ class EventStore:
             dates[date] = DateIndex()
         return dates[date]
 
-    # -- reads (copy-on-read snapshots) ----------------------------------
+    # -- reads (on the event loop: see the module docstring) -------------
 
     def calendar(self, location: str, camera: str) -> list[str]:
         """Return all dates with data for a camera, newest first."""
@@ -551,7 +558,8 @@ class EventStore:
         return None
 
     def date_index(self, location: str, camera: str, date: str) -> DateIndex | None:
-        """Return the index for one date, or ``None`` if absent."""
+        """Return the index for one date, or ``None`` if absent. It is the
+        live object, which later listings go on changing."""
         return self._dates.get((location, camera), {}).get(date)
 
     def has_night_report(self, location: str, camera: str, date: str) -> bool:
