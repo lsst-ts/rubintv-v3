@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 497 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 501 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -1835,9 +1835,29 @@ in `web/src/lib/links.ts` with the `copy_row_template` lines of
   multiline item titled "Efficiency", where the first stood: the tab
   the old app had for them. Empty strings are left out; a `text_` key
   that isn't a string keeps its key and is converted by its shape
+- `95e0378` (later) Take the chip selection menu off the Admin page.
+  The other mismatches were in the Redis controls (group 8). This menu
+  isn't used, and three of its seven values were ones the head node
+  doesn't know. A deletion in `models_data.yaml`
+- `cdd5770` (later) Match an AOS readback to the menu item it names.
+  The head node acknowledges `DANISH` as `AOS_DANISH` (`AOS_FAM_DANISH`
+  from the FAM menu), so the page never marked the current item. A
+  menu can give a `readback_prefix` (`AdminRedisMenu`, carried by
+  `AdminMenuOut`), and `menuReadback` in `views/Admin.tsx` takes it
+  off for the "Current" line and the mark. A readback without it, the
+  head node's `REJECTED_BETWEEN_PAIR!` for one, is shown whole.
+  `openapi.json` and `api-types.ts` are regenerated
+- `0eccd15` (later) Hide the Restart Workers buttons on the Cluster
+  Status page, from everyone. The Backlog Workers one wrote a key the
+  producer never reads and still said "restarted". The access note,
+  the outcome line and the admin-status request go with them from
+  `views/Detectors.tsx`; `POST /api/detectors/{set}/restart` is kept
 
 Not changed here, because the app is right to ask for it: a night
 report's plot must be uploaded with its file extension to be listed.
+Left as they are: the head node writes no readback for the selection
+strategy or the witness detector, so both read "Current: —", and it
+logs the selection strategy as not yet implemented.
 
 ### 72. Tests that fail when the code is broken
 The same review broke the code on purpose, one change at a time, and
