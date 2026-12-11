@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 504 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 506 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -414,8 +414,8 @@ Safe to skim.
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
-  `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, and the commit that noted
-  the way in for a push source.
+  `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, and the commit
+  that noted the one definition of the live day.
 
 ---
 
@@ -1990,6 +1990,37 @@ nothing calls `ingest` yet. Review `PollEngine.ingest` and
   `test_an_etag_is_the_same_with_or_without_its_quotes` in
   `tests/test_store.py`. Left for when a topic can be read: the
   consumer, and a slower current-day loop for a location it covers
+
+### 74. One definition of the live day
+The review's design assessment said "is this live" was worked out in
+at least five places, none of which asked the socket. Group 57 made
+every one of them ask the socket. This commit leaves one place that
+works out which day is live. Review `web/src/lib/liveDay.ts` first:
+its opening comment sets the live day (the current observing day, by
+the clock) apart from the newest date with data, which a view opens on
+and follows. Then `useLiveDay`'s callers: `useShellNav.ts`,
+`DatePicker.tsx`, `ChannelBrowser.tsx`, `AllSky.tsx` and
+`Location.tsx`.
+- `23e9497` Work out the live day in one place. `useLiveDay` gives a
+  component the day and re-renders it at the noon-UTC rollover, from
+  one timer for the page; the shell's chip used to read the clock only
+  when something else re-rendered it. `DatePicker` loses its
+  `isCurrentDayObs` prop and takes the chip's tint from the day it
+  already followed for its calendar. `staleTimeForDate` counts back
+  with `daysBeforeLiveDay`, and `cameraDataState` is given the day.
+  Seen on the page: All Sky's tag went by the newest night while its
+  chip went by the clock, so it read "live" beside a chip that read
+  "historical" from noon UTC to the night's first frame; it now reads
+  "latest" and the date there. Left as they were, and renamed
+  `isNewest` and `isNewestDate` to say so: All Sky lays the newest
+  night out as the night in progress, since the final movie is only
+  made after the rollover, and the table's time-since clock stays on
+  the newest date. The server's `get_current_day_obs` is still its own
+  code; `data/dayobs.py` now names the client's copy. The tests are
+  `web/src/lib/liveDay.test.ts`, "the chip stops calling the day that
+  has ended live" in `DatePicker.test.tsx` and "the newest night isn't
+  called live once the observing day has moved on" in
+  `AllSky.test.tsx`
 
 ---
 
