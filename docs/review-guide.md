@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 510 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 512 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -415,7 +415,8 @@ Safe to skim.
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
   `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`,
-  `ff50460`, and the commit that noted the generated WebSocket types.
+  `ff50460`, `97e1897`, and the commit that noted a proxied object's
+  declared length.
 
 ---
 
@@ -901,7 +902,9 @@ Review `_iter_body` in `api/proxy.py`, `CorrelationMiddleware` and
 `ResponseAborted` in `middleware.py` (the ASGI-level tests in
 `tests/test_ops.py` show the response left unfinished), then
 `web/src/components/ProxiedMedia.tsx` and the pill in `Layout.tsx`.
-(Group 57 fetches such media again when the tab's connection returns.)
+(Group 57 fetches such media again when the tab's connection returns.
+Group 77 declares each object's length, and takes out the partial image
+and the pill.)
 - `ac5c75d` Resume a broken proxy stream, and abort one that can't be
   resumed: the rest is fetched with a Range from the break, pinned to the
   ETag (`IfMatch`), up to twice; otherwise `ResponseAborted` leaves the
@@ -2085,6 +2088,42 @@ then `applyLiveMessage` in `web/src/lib/liveQuery.ts` and the
   those shapes itself. The tests are the three after `NAMED` in
   `web/src/lib/liveQuery.test.ts`; the last is a page meeting a type
   from a newer server, which it ignores
+
+### 77. A proxied object's declared length
+The review's design assessment said the download recovery of group 48
+was layered over a missing `Content-Length`. This commit sends the
+header, and cuts the page's handling of a failed download down to a
+retry. Review `_stream_object` in `api/proxy.py` first, then
+`web/src/components/ProxiedMedia.tsx`, which is short enough to read
+whole.
+- `27246cc` Declare a proxied object's length, and retry a failed image
+  plainly. The proxy sends S3's own count as `Content-Length` (the
+  part's, for a 206), so the server won't end a body that falls short
+  of it: it closes the connection, whatever the handler or a middleware
+  does. Run under uvicorn, a stream that can't be resumed is a failed
+  transfer to curl (exit 18) and to Chromium, which draws none of it
+  and doesn't cache it. The header was absent from the first proxy
+  (`79b344f`, a `StreamingResponse` with no length copied over), and
+  from June to November a gzip middleware would have stripped it from
+  every stream. An `http.request` line now carries a proxied object's
+  size. The review's premise holds for the server only: a browser does
+  the same with a transfer that is cut off whether or not the length
+  was declared, so the page's handling is simpler by choice, not by
+  necessity. `ProxiedImg` asks once more for an image whose load fails
+  (by assigning the same address again), then leaves it to the
+  caller's `onError`; `ProxiedVideo` keeps only its reload on a
+  reconnect (group 57). Gone: the fetch that kept the bytes that
+  arrived and showed them as a partial image, the "Download
+  interrupted" pill with its context (`lib/MediaInterruption.tsx`),
+  state and CSS, and the one-byte request that told a cut-off movie
+  from a missing one. An image that fails twice shows the view's usual
+  failed state. Left as they were: the resume in `_iter_body`, and
+  `ResponseAborted`, since a text object (SVG, JSON, plain text) is
+  gzipped as it streams and still goes out chunked with no length, and
+  since it keeps the log to one warning. The tests:
+  `test_proxy_sends_a_gzipped_text_object_without_a_length` and the
+  `Content-Length` checks beside it in `tests/test_api.py`, and
+  `web/src/components/ProxiedMedia.test.tsx`
 
 ---
 
