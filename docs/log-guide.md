@@ -367,14 +367,13 @@ Each logs the authenticated `user` (`admin.denied`: whoever asked).
 | Event | Level | Meaning |
 |---|---|---|
 | `admin.control.set` | info | A site-wide control `key` was set to `value` (from a menu, the free-form box or the witness-detector box). |
-| `admin.control.set_local` | info | A location's control `key` was set. |
 | `admin.control.rejected` | warning | A control write for a `key` that isn't allowed (outside the control namespace, or a `*_READBACK`) was refused (400). |
 | `admin.reset_head_node` | warning | A head-node reset was requested. |
 | `admin.restart_workers` | warning | A detector `set`'s workers were asked to restart. |
 | `admin.flush_historical.request` | warning | A flush of the cache and index was requested. |
 | `admin.flush_historical` | warning | The flush happened (`slices_removed`); a full rescan follows. |
 | `admin.flush_redis.request` | warning | A flush of the whole Redis database was requested. |
-| `admin.denied` | warning | An admin request was refused (403). `reason` is `no_user` (no `X-Auth-Request-User` reached the app; `user` is `null`) or `not_admin` (signed in, but not on the site's `admin_for` list); also the `path`, and the `location` for a per-location control write. |
+| `admin.denied` | warning | An admin request was refused (403). `reason` is `no_user` (no `X-Auth-Request-User` reached the app; `user` is `null`) or `not_admin` (signed in, but not on the site's `admin_for` list); also the `path`. |
 
 ### Night report
 

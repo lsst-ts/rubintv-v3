@@ -310,24 +310,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/locations/{location}/admin/controls": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Controls */
-        get: operations["get_controls_api_locations__location__admin_controls_get"];
-        put?: never;
-        /** Set Control */
-        post: operations["set_control_api_locations__location__admin_controls_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/controls": {
         parameters: {
             query?: never;
@@ -1821,74 +1803,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NightReportOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_controls_api_locations__location__admin_controls_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                location: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ControlsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_control_api_locations__location__admin_controls_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-auth-request-user"?: string | null;
-            };
-            path: {
-                location: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ControlValue"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ControlValue"];
                 };
             };
             /** @description Validation Error */

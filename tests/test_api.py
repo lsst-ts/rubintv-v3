@@ -720,7 +720,7 @@ def test_page_data_needs_no_worker_thread(
 
     # The guard bites: the admin routes are sync.
     with pytest.raises(AssertionError, match="worker-thread pool"):
-        seeded_client.get("/api/locations/test/admin/controls")
+        seeded_client.get("/api/admin/controls")
 
 
 def test_media_proxy_needs_no_shared_worker_thread(
@@ -765,7 +765,7 @@ def test_media_proxy_needs_no_shared_worker_thread(
 
     # The guard bites: the admin routes are sync, so they use the shared pool.
     with pytest.raises(AssertionError, match="shared worker-thread pool"):
-        seeded_client.get("/api/locations/test/admin/controls")
+        seeded_client.get("/api/admin/controls")
 
 
 def test_proxy_reads_a_location_only_so_many_at_once(
@@ -807,7 +807,7 @@ def test_proxy_reads_a_location_only_so_many_at_once(
                 time.sleep(0.01)
             assert waiting == 2
             # Sync routes, on the shared pool, are answered meanwhile.
-            controls = seeded_client.get("/api/locations/test/admin/controls")
+            controls = seeded_client.get("/api/admin/controls")
             assert controls.status_code == 200
         finally:
             answer.set()
@@ -897,40 +897,6 @@ def test_event_by_key(seeded_client: TestClient) -> None:
     )
     assert resp.status_code == 200
     assert resp.json()["seq_num"] == 1
-
-
-def test_admin_requires_user(seeded_client: TestClient) -> None:
-    # No X-Auth-Request-User header -> forbidden.
-    resp = seeded_client.post(
-        "/api/locations/test/admin/controls",
-        json={"key": "AOS_PIPELINE", "value": "default"},
-    )
-    assert resp.status_code == 403
-
-
-def test_admin_set_and_get(seeded_client: TestClient) -> None:
-    # The witness-detector key is always in the configured allow-list.
-    key = "RUBINTV_CONTROL_WITNESS_DETECTOR"
-    resp = seeded_client.post(
-        "/api/locations/test/admin/controls",
-        json={"key": key, "value": "default"},
-        headers={"X-Auth-Request-User": "testadmin"},
-    )
-    assert resp.status_code == 200
-    got = seeded_client.get("/api/locations/test/admin/controls").json()
-    assert got["values"][key] == "default"
-
-
-def test_admin_set_rejects_unlisted_key(seeded_client: TestClient) -> None:
-    # The per-location write is bounded by the same allow-list as the
-    # site-wide one: an arbitrary key must not be parkable in the readback
-    # store (it is served unauthenticated).
-    resp = seeded_client.post(
-        "/api/locations/test/admin/controls",
-        json={"key": "AOS_PIPELINE", "value": "default"},
-        headers={"X-Auth-Request-User": "testadmin"},
-    )
-    assert resp.status_code == 400
 
 
 def test_proxy_streams_object(seeded_client: TestClient) -> None:
@@ -1376,33 +1342,6 @@ def _record_admin_log(
 
     monkeypatch.setattr(admin, "log", Recorder())
     return logged
-
-
-def test_admin_gate_rejects_unlisted_user(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Direct dependency check: the seeded test site uses the "*" wildcard, so
-    # the named-user branch is exercised against a hand-built location.
-    from fastapi import HTTPException
-    from lsst.ts.rubintv.api.admin import require_admin
-    from lsst.ts.rubintv.config.models import Location
-
-    logged = _record_admin_log(monkeypatch)
-    req = _gate_request("/api/locations/x/admin/controls")
-    loc = Location(name="x", title="X", bucket="b", admin_users=["alice"])
-    assert require_admin(req, location=loc, x_auth_request_user="alice") == "alice"
-    assert logged == []
-    for header, user, reason in (("bob", "bob", "not_admin"), ("", None, "no_user")):
-        with pytest.raises(HTTPException) as excinfo:
-            require_admin(req, location=loc, x_auth_request_user=header)
-        assert excinfo.value.status_code == 403
-        assert logged.pop() == (
-            "admin.denied",
-            {
-                "user": user,
-                "reason": reason,
-                "path": "/api/locations/x/admin/controls",
-                "location": "x",
-            },
-        )
 
 
 def test_site_admin_gate_rejects_unlisted_user(

@@ -25,14 +25,11 @@ The site-wide actions (``/admin/controls/set`` and those after it) write to
 Redis, all but ``/admin/flush-historical``, which clears the disk cache and
 the in-memory index. What Redis then holds comes back through the Redis
 readers, which keep the in-memory ``ControlStore`` up to date; the ``GET``
-endpoints here answer from that store. The per-location
-``POST .../admin/controls`` writes to that store alone: it reaches nothing
-outside this process, and the page doesn't call it.
+endpoints here answer from that store.
 
-Writes are gated on the admin user list: a location's own for the
-per-location write, any location's for the site-wide actions. The
-authenticated user arrives in ``X-Auth-Request-User``, which Gafaelfawr's
-ingress sets from the login session.
+Writes are gated on the site's admin user list. The authenticated user
+arrives in ``X-Auth-Request-User``, which Gafaelfawr's ingress sets from the
+login session.
 """
 
 from __future__ import annotations
@@ -41,7 +38,7 @@ from typing import NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from lsst.ts.rubintv import __version__
-from lsst.ts.rubintv.api.deps import get_app_state, get_location
+from lsst.ts.rubintv.api.deps import get_app_state
 from lsst.ts.rubintv.api.schemas import (
     AdminActionOut,
     AdminMenuItemOut,
@@ -52,7 +49,6 @@ from lsst.ts.rubintv.api.schemas import (
     DetectorsConfigOut,
 )
 from lsst.ts.rubintv.build_info import commit_date, git_sha, is_release
-from lsst.ts.rubintv.config.models import Location
 from lsst.ts.rubintv.data.redis_inputs import READBACK_SUFFIX, RedisUnavailable
 from lsst.ts.rubintv.logging import get_logger
 from lsst.ts.rubintv.state import AppState
@@ -81,7 +77,7 @@ class ControlsOut(BaseModel):
     values: dict[str, str]
 
 
-def _deny(request: Request, user: str | None, detail: str, **fields: str) -> NoReturn:
+def _deny(request: Request, user: str | None, detail: str) -> NoReturn:
     """Log a refused admin request, then refuse it (403).
 
     ``user`` is ``None`` when no login reached the app (no header), which is
@@ -93,79 +89,15 @@ def _deny(request: Request, user: str | None, detail: str, **fields: str) -> NoR
         user=user,
         reason="no_user" if user is None else "not_admin",
         path=request.url.path,
-        **fields,
     )
     raise HTTPException(status.HTTP_403_FORBIDDEN, detail)
 
 
-def require_admin(
-    request: Request,
-    location: Location = Depends(get_location),
-    x_auth_request_user: str | None = Header(default=None),
-) -> str:
-    """Ensure the caller is an admin for this location.
-
-    ``"*"`` in ``admin_users`` means *any authenticated user*: the config's
-    convention for open deployments (base/tucson), where there is no
-    per-user gating. An empty header is no user.
-    """
-    user = x_auth_request_user or None
-    if user is not None and (
-        "*" in location.admin_users or user in location.admin_users
-    ):
-        return user
-    _deny(
-        request,
-        user,
-        "admin access required for this location",
-        location=location.name,
-    )
-
-
-@router.get("/locations/{location}/admin/controls", response_model=ControlsOut)
-def get_controls(
-    location: Location = Depends(get_location),
-    state: AppState = Depends(get_app_state),
-) -> ControlsOut:
-    return ControlsOut(values=state.controls.all(location.name))
-
-
-@router.post("/locations/{location}/admin/controls", response_model=ControlValue)
-def set_control(
-    body: ControlValue,
-    location: Location = Depends(get_location),
-    state: AppState = Depends(get_app_state),
-    user: str = Depends(require_admin),
-) -> ControlValue:
-    # Same key bound as the site-wide ``controls/set`` below: the readback
-    # store is served to any client, so an unconstrained key would let an
-    # admin (or anything past the auth proxy) park arbitrary key/values in a
-    # publicly readable namespace.
-    if not control_key_allowed(state, body.key):
-        log.warning(
-            "admin.control.rejected",
-            user=user or "?",
-            location=location.name,
-            key=body.key,
-        )
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, f"control key not permitted: {body.key}"
-        )
-    log.info(
-        "admin.control.set_local",
-        user=user or "?",
-        location=location.name,
-        key=body.key,
-    )
-    state.controls.set(location.name, body.key, body.value)
-    return body
-
-
-# --- Site-wide control / cluster-status config (not per-location) -----------
+# --- Control readback and cluster-status config ------------------------------
 #
 # The Redis ``redis_detectors`` streams and ``admin_redis_menus`` are defined
 # at the top level of the config, not under a location, so these endpoints are
-# site-wide. Readback values are published under the ``"*"`` key (see
+# site-wide. Readback values are held under the ``"*"`` key (see
 # ``redis_inputs.py``).
 
 
