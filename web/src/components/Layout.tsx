@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Link,
@@ -11,8 +11,6 @@ import {
 } from "react-router-dom";
 import { S3Status } from "./S3Status";
 import { ConnectionStatus, DisconnectedMark } from "./ConnectionStatus";
-import { InterruptedNotice } from "./ProxiedMedia";
-import { MediaInterruptionProvider } from "../lib/MediaInterruption";
 import { LoadingBanner } from "./LoadingBanner";
 import { DataAsOf } from "./DataAsOf";
 import { NavMenu } from "./NavMenu";
@@ -53,23 +51,12 @@ function useSite(): string | undefined {
 // location's page). Breadcrumbs derive from the URL params (Decision 7).
 export function Layout() {
   const { location, camera, channel } = useParams();
-  const { pathname, search } = useRouterLocation();
+  const { pathname } = useRouterLocation();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const nav = useShellNav();
   const site = useSite();
-  const { disconnected, reconnects } = useLive();
-  // A media download on this page was cut short (see ProxiedMedia): the
-  // topbar offers a reload. The notice belongs to the page it was raised on,
-  // so navigating clears it. So does the tab's connection coming back, as
-  // the media is then fetched again, and reports again if it's cut short
-  // again.
-  const [mediaInterrupted, setMediaInterrupted] = useState(false);
-  const reportInterruption = useCallback(() => setMediaInterrupted(true), []);
-  useEffect(
-    () => setMediaInterrupted(false),
-    [pathname, search, reconnects],
-  );
+  const { disconnected } = useLive();
   // The topbar's height, published as --topbar-h on the main column. The
   // camera table hides the topbar while it's scrolled down (see .topbar in
   // index.css): the CSS slides it out by exactly this much, and the table
@@ -384,7 +371,6 @@ export function Layout() {
                 {!notFound && (
                   <LoadingBanner location={location} camera={camera} />
                 )}
-                {mediaInterrupted && <InterruptedNotice />}
               </div>
               <NavMenu />
             </div>
@@ -516,9 +502,7 @@ export function Layout() {
         </header>
 
         <main className="app-content">
-          <MediaInterruptionProvider value={reportInterruption}>
-            <Outlet />
-          </MediaInterruptionProvider>
+          <Outlet />
         </main>
       </div>
       <KeyboardHelp here={keyScopes} />

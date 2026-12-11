@@ -171,7 +171,9 @@ test("a thumbnail drops its spinner once loaded, or its image once broken", asyn
   );
   expect(a.className).not.toContain("chc-img-loading");
 
-  // A frame that fails to load falls back to the placeholder.
+  // A frame that fails to load, and again when retried, falls back to the
+  // placeholder.
+  fireEvent.error(b);
   fireEvent.error(b);
   expect(await screen.findByText("no recent frame")).toBeDefined();
   expect(screen.getAllByAltText("")).toHaveLength(1);
@@ -182,7 +184,9 @@ test("a thumbnail that failed is tried again once the tab's connection is back",
   try {
     renderAt("/local");
     act(() => openLiveSockets());
-    fireEvent.error(await screen.findByAltText(""));
+    const thumb = await screen.findByAltText("");
+    fireEvent.error(thumb);
+    fireEvent.error(thumb);
     await waitFor(() => expect(screen.queryByAltText("")).toBeNull());
 
     // Back as a fresh <img>, so the browser asks for it again.

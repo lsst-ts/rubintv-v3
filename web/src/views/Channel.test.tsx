@@ -769,6 +769,9 @@ test("a broken image clears the loading spinner too", async () => {
   renderAt("/local/auxtel/monitor?seq=7&date=2026-04-10");
   const img = await screen.findByRole("img", { name: "monitor 7" });
   expect(screen.getByRole("status", { name: "Loading image" })).toBeDefined();
+  // Its load fails, and so does the one retry.
+  fireEvent.error(img);
+  expect(screen.getByRole("status", { name: "Loading image" })).toBeDefined();
   fireEvent.error(img);
   await waitFor(() =>
     expect(screen.queryByRole("status", { name: "Loading image" })).toBeNull(),

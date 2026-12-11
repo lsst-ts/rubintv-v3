@@ -787,7 +787,7 @@ def test_empty_prefix_serves_everything_from_the_root(tmp_path: Path) -> None:
 
 def test_response_bytes_reads_content_length_or_none() -> None:
     assert response_bytes(Headers({"content-length": "3"})) == 3
-    # A chunked stream has no Content-Length: reported as unknown, not 0.
+    # A response that declares no length is reported as unknown, not 0.
     assert response_bytes(Headers({"transfer-encoding": "chunked"})) is None
 
 
