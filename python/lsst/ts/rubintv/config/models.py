@@ -322,6 +322,10 @@ class AdminRedisMenu(_Strict):
     title: str
     key: str
     items: list[AdminRedisMenuItem] = Field(default_factory=list)
+    readback_prefix: str = ""
+    """What the analysis side puts before a sent value when it writes the
+    readback (the head node acknowledges ``DANISH`` as ``AOS_DANISH``). The
+    Admin page takes it off again, so the readback names a menu item."""
 
 
 class Models(_Strict):

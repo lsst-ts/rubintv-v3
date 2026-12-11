@@ -58,6 +58,7 @@ function stub(
             title: "AOS Pipeline",
             key: "RUBINTV_CONTROL_AOS_PIPELINE",
             items: [{ label: "DANISH" }, { label: "TIE" }],
+            readback_prefix: "AOS_",
           },
         ],
       };
@@ -333,6 +334,41 @@ test("a menu's list closes on Escape or a click elsewhere, sending nothing", asy
   expect(within(box).queryByRole("menu")).toBeNull();
 
   expect(posts).toHaveLength(0);
+});
+
+test("a readback with the menu's prefix names the menu's value", async () => {
+  // The head node acknowledges DANISH by its full name, AOS_DANISH.
+  stub(true, true, {}, { RUBINTV_CONTROL_AOS_PIPELINE_READBACK: "AOS_DANISH" });
+  renderAdmin(createQueryClient());
+  await waitFor(async () => expect(await currentIn("AOS Pipeline")).toBe("DANISH"));
+  const box = await boxFor("AOS Pipeline");
+  fireEvent.click(within(box).getByRole("button", { name: /Send a value/ }));
+  expect(within(box).getByRole("menuitem", { name: "DANISH" }).className).toContain(
+    "current",
+  );
+  expect(
+    within(box).getByRole("menuitem", { name: "TIE" }).className,
+  ).not.toContain("current");
+});
+
+test("a readback without the menu's prefix is shown whole", async () => {
+  // The head node's refusal is a message, not a pipeline's name.
+  stub(true, true, {}, {
+    RUBINTV_CONTROL_AOS_PIPELINE_READBACK: "REJECTED_BETWEEN_PAIR!",
+  });
+  renderAdmin(createQueryClient());
+  await waitFor(async () =>
+    expect(await currentIn("AOS Pipeline")).toBe("REJECTED_BETWEEN_PAIR!"),
+  );
+  const box = await boxFor("AOS Pipeline");
+  fireEvent.click(within(box).getByRole("button", { name: /Send a value/ }));
+  expect(box.querySelector(".admin-picker-item.current")).toBeNull();
+});
+
+test("a readback that is the prefix and no more is shown whole", async () => {
+  stub(true, true, {}, { RUBINTV_CONTROL_AOS_PIPELINE_READBACK: "AOS_" });
+  renderAdmin(createQueryClient());
+  await waitFor(async () => expect(await currentIn("AOS Pipeline")).toBe("AOS_"));
 });
 
 test("a menu's list ticks the value the readback says is current", async () => {

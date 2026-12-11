@@ -172,6 +172,10 @@ def test_admin_menus_lists_configured_menus(seeded_client: TestClient) -> None:
     assert "AOS Pipeline" in titles
     aos = next(m for m in resp.json()["menus"] if m["title"] == "AOS Pipeline")
     assert {item["label"] for item in aos["items"]} >= {"DANISH", "TIE"}
+    # What the page takes off a readback to match it to an item.
+    assert aos["readback_prefix"] == "AOS_"
+    by_title = {m["title"]: m for m in resp.json()["menus"]}
+    assert by_title["Selection strategy"]["readback_prefix"] == ""
 
 
 def test_site_controls_readback(seeded_client: TestClient) -> None:

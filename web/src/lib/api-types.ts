@@ -609,6 +609,11 @@ export interface components {
             key: string;
             /** Items */
             items: components["schemas"]["AdminMenuItemOut"][];
+            /**
+             * Readback Prefix
+             * @default
+             */
+            readback_prefix: string;
         };
         /** AdminMenusOut */
         AdminMenusOut: {

@@ -186,6 +186,13 @@ set them. And every 10 s the app reads `K_READBACK` outright for every menu
 key and the witness-detector key, which catches a change whose notification
 was lost and drops a value whose key has gone.
 
+The head node acknowledges an AOS pipeline by its full name: sent `DANISH`,
+it writes `AOS_DANISH` as the readback (`AOS_FAM_DANISH` for the FAM menu).
+A menu's `readback_prefix` in the models file says what is put in front, and
+the Admin page takes it off, so "Current" shows `DANISH` and the menu marks
+that item. A readback without the prefix, such as the head node's
+`REJECTED_BETWEEN_PAIR!`, is shown as written.
+
 Cluster status is only written when it changes, so each set on the Cluster
 Status page shows when it last did. That age is the producer's: a set that
 is merely quiet and one whose producer has stopped look the same apart from

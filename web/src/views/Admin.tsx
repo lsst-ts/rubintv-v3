@@ -272,6 +272,21 @@ function Readback({ value, stale }: { value: string | undefined; stale: boolean 
   );
 }
 
+// A menu's readback as the menu names its values. The analysis side may put
+// a prefix before the value it was sent (the head node acknowledges DANISH
+// as AOS_DANISH); the menu's config says what, and it is taken off here.
+// Anything else, such as a message that the value was refused, is left whole.
+function menuReadback(
+  value: string | undefined,
+  prefix: string | undefined,
+): string | undefined {
+  if (value === undefined || !prefix) return value;
+  const prefixed = value.toUpperCase().startsWith(prefix.toUpperCase());
+  return prefixed && value.length > prefix.length
+    ? value.slice(prefix.length)
+    : value;
+}
+
 // A configured control menu: the current readback (or a placeholder), and a
 // list of the menu's values that sends one as soon as it's picked, as V2's
 // did. Not a <select>: on Windows and Linux arrowing through a closed select
@@ -299,12 +314,13 @@ function MenuBox({
   };
   // The analysis side's readback may differ in case from the menu's value
   // (it has written "Danish" for DANISH).
+  const current = menuReadback(value, menu.readback_prefix);
   const isCurrent = (item: string) =>
-    value !== undefined && item.toUpperCase() === value.toUpperCase();
+    current !== undefined && item.toUpperCase() === current.toUpperCase();
   return (
     <div className="admin-box">
       <h2>{menu.title}</h2>
-      <Readback value={value} stale={stale} />
+      <Readback value={current} stale={stale} />
       <div className="admin-picker" ref={ref}>
         <button
           type="button"
