@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 512 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 515 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -415,8 +415,8 @@ Safe to skim.
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
   `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`,
-  `ff50460`, `97e1897`, and the commit that noted a proxied object's
-  declared length.
+  `ff50460`, `97e1897`, `b290ce8`, and the commit that noted the
+  corrected comments.
 
 ---
 
@@ -2124,6 +2124,49 @@ whole.
   `test_proxy_sends_a_gzipped_text_object_without_a_length` and the
   `Content-Length` checks beside it in `tests/test_api.py`, and
   `web/src/components/ProxiedMedia.test.tsx`
+
+### 78. Comments that no longer described the code
+The review's design assessment sampled 55 docstrings and comments and
+found 17 false or stale. The first commit here changes comments only,
+so it needs no reading against the code's behaviour: skim it for the
+kinds of thing that were wrong, and read `data/tasks.py`'s module
+docstring whole, since it is what the rest of the poll engine is read
+by. The second is a small fix that the reading turned up; review
+`_seq_filter` in `legacy_redirects.py` with its tests.
+- `9c1de66` Correct the comments that no longer describe the code. Six
+  of the 17 had been put right by the changes around them. This
+  corrects the rest, then everything else found by reading each
+  docstring and doc comment in the package, the scripts and the
+  frontend's `lib`, `components` and `views` against the code: about
+  180 statements in 75 files. With comments and docstrings taken out,
+  every Python file parses to the tree it had and every TypeScript file
+  compiles to the output it had. Mostly they described a design since
+  gone ("lock held" on a store with no lock, a retired sidebar, a proxy
+  that "resolves by listing" when it tries the conventional key
+  first), a plan as if it were fact, an "only" or "every" the code
+  contradicts, or a reader that isn't there (the camera's logo and
+  extra buttons, which the page never draws). Where a comment was wrong
+  because the code falls short of it, the comment now says what the
+  code does and the code is left alone: the DDV queue dropping by
+  bytes when it is the job count that is over (`_trim`), the 404 page
+  naming the deepest part of the address whichever part failed, a
+  cluster-status key without the `CLUSTER_STATUS_` prefix being its own
+  reset key, and a cache directory that exists but can't be written
+  staying enabled. The poll engine's notes on the S3 benchmark no
+  longer claim a 660 ms floor to a cycle, which the usdf-dev pod's
+  figures contradict (2026-12-02: 0.06 s for eight empty prefixes,
+  0.94 s at about 7,400 keys).
+  Three corrected docstrings are in the API document, so
+  `openapi.json` and the generated types change in those three
+  descriptions. Not read: the tests' comments
+- `1ab6012` Turn an old seq_num range into the table's between filter.
+  The old app's date page took `?seq_num=770,786` as a range and
+  highlighted its rows. The redirect passed the value to the new
+  table's `?seq_filter=` as written, where a comma means nothing, so
+  such a link opened a table filtered to no rows. It now arrives as
+  `between770_786` (both ends included, as before), one number as
+  itself, and a value the old app made nothing of sets no filter. The
+  tests: the two parametrised ones in `tests/test_legacy_redirects.py`
 
 ---
 
