@@ -54,6 +54,8 @@ class FakePoller:
         # What a listing of a camera's dates reports, and each one asked for.
         self.dates: set[str] = {"2026-01-01"}
         self.listed: list[tuple[str, str]] = []
+        # Dates the bucket has nothing under: their own listing is empty.
+        self.empty: set[str] = set()
 
     def list_dates(self, location: str, camera: str) -> set[str]:
         self.listed.append((location, camera))
@@ -65,6 +67,8 @@ class FakePoller:
         # store classifies and applies it. day_obs is taken from the prefix
         # when present, else a fixed historical date.
         date = prefix.split("/")[1] if prefix.count("/") >= 2 else "2026-01-01"
+        if date in self.empty:
+            return ScanResult(events=[], keys=set())
         key = f"{prefix.split('/')[0]}/{date}/c/000001/a.png"
         events = [
             ObjectEvent(kind=ObjectKind.CREATED, location=location, key=key, etag="e")
@@ -171,10 +175,12 @@ async def test_window_zero_skips_recent_phase() -> None:
 
 async def test_full_sweep_prunes_stale_warm_start_date() -> None:
     # Simulate a warm start: a stale date (e.g. epoch) seeded from the disk
-    # cache whose source keys are no longer in the bucket. The full sweep
-    # observes only the live date, so the stale one must be pruned and its
-    # cache slice evicted (else it reseeds the calendar next start).
+    # cache whose source keys are no longer in the bucket. The listing of
+    # dates leaves it out and its own listing finds nothing, so it must be
+    # pruned and its cache slice evicted (else it reseeds the calendar next
+    # start).
     poller = FakePoller()
+    poller.empty = {"1970-01-01"}
     store = EventStore()
     await store.apply(
         [ObjectEvent(ObjectKind.CREATED, "loc", "cam/1970-01-01/c/000001/x.png", "e")]
@@ -197,6 +203,8 @@ async def test_full_sweep_prunes_stale_warm_start_date() -> None:
     # calendar and its cache file was evicted.
     assert store.calendar("loc", "cam") == ["2026-01-01"]
     assert evicted == [{("loc", "cam", "1970-01-01")}]
+    # On the strength of its own listing, not of its absence from the dates.
+    assert ("loc", "cam/1970-01-01/") in poller.scanned
 
 
 async def test_full_sweep_never_prunes_the_current_day() -> None:
@@ -232,7 +240,8 @@ async def test_full_sweep_leaves_yesterday_to_the_previous_day_loop() -> None:
     # would prune yesterday between recent passes.
     yesterday = recent_day_obs(2)[1]
     for refresh, kept in ((120.0, True), (0.0, False)):
-        engine, _ = _engine(window=0, previous_day_refresh=refresh)
+        engine, poller = _engine(window=0, previous_day_refresh=refresh)
+        poller.empty = {yesterday}
         await _seed_dates(engine, [yesterday])
         await engine._sweep_camera(LOC, CAM)
         assert (yesterday in engine._store.calendar("loc", "cam")) is kept
@@ -256,10 +265,12 @@ async def test_full_sweep_that_crosses_rollover_protects_the_old_days(
             clock[0] += timedelta(minutes=2)
             return result
 
-    engine, _ = _engine(window=0, poller=CrossesNoon())
+    engine, poller = _engine(window=0, poller=CrossesNoon())
     # Before noon today is 03-09 and yesterday 03-08; after it, 03-10 and
-    # 03-09. The fake listing reports none of them, nor 03-07.
-    await _seed_dates(engine, ["2026-03-07", "2026-03-08", "2026-03-09", "2026-03-10"])
+    # 03-09. The fake bucket has none of them, nor 03-07.
+    seeded = ["2026-03-07", "2026-03-08", "2026-03-09", "2026-03-10"]
+    poller.empty = set(seeded)
+    await _seed_dates(engine, seeded)
     await engine._sweep_camera(LOC, CAM)
     assert engine._store.calendar("loc", "cam") == [
         "2026-03-10",
@@ -339,6 +350,7 @@ async def test_full_sweep_keeps_a_date_indexed_while_it_lists_the_dates() -> Non
             return super().list_dates(location, camera)
 
     poller = HeldDates()
+    poller.empty = {"2025-05-01", "2025-06-01"}
     engine, _ = _engine(window=0, poller=poller)
     await _seed_dates(engine, ["2025-05-01"])
     sweep = asyncio.ensure_future(engine._sweep_camera(LOC, CAM))
@@ -346,8 +358,10 @@ async def test_full_sweep_keeps_a_date_indexed_while_it_lists_the_dates() -> Non
     await _seed_dates(engine, ["2025-06-01"])
     poller.release.set()
     await asyncio.wait_for(sweep, timeout=5.0)
-    # The one known beforehand and absent from the bucket is dropped.
+    # The one known beforehand and absent from the bucket is dropped; the
+    # other was never asked after.
     assert engine._store.calendar("loc", "cam") == ["2026-01-01", "2025-06-01"]
+    assert ("loc", "cam/2025-06-01/") not in poller.scanned
 
 
 async def test_recent_scan_warms_metadata_per_camera() -> None:
@@ -970,6 +984,8 @@ async def test_a_retried_round_carries_on_from_the_camera_that_failed() -> None:
 
     location = _two_cameras()
     poller = FailsSecondOnce()
+    # The bucket's dates include the recent day the recent pass finds.
+    poller.dates.add(recent_day_obs(3)[2])
     engine = PollEngine(
         Models(locations=[location]),
         EventStore(),
@@ -989,7 +1005,9 @@ async def test_a_retried_round_carries_on_from_the_camera_that_failed() -> None:
     assert [p for _, p in poller.scanned] == [
         f"first/{recent}",
         f"second/{recent}",
+        f"first/{recent}",
         "first/2026-01-01/",
+        f"second/{recent}",
         "second/2026-01-01/",
     ]
     assert poller.listed == [("loc", "first"), ("loc", "second")]
@@ -1567,3 +1585,58 @@ async def test_a_failed_cache_write_fails_no_scan(
     # The sweep went on to rewrite its location's cache, and finished.
     assert rewrites == ["loc"] and "cache.written" in logged.events
     assert engine.historical_loading is False
+
+
+# -- a listing of dates that comes back short ---------------------------------
+
+
+async def test_full_sweep_keeps_a_date_its_listing_of_dates_left_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A listing of a camera's dates that came back short would, taken at its
+    # word, drop every date it missed from the index and the cache volume.
+    # Each date it leaves out is listed itself instead, and one that still
+    # has objects stays. That it was left out is worth a warning.
+    logged = _Logged()
+    monkeypatch.setattr(tasks, "log", logged)
+    evicted: list[set[tuple[str, str, str]]] = []
+
+    async def delete_slices(pruned: set[tuple[str, str, str]]) -> None:
+        evicted.append(pruned)
+
+    poller = FakePoller()
+    poller.empty = {"2025-04-01"}
+    engine = PollEngine(
+        _models(),
+        EventStore(),
+        poller,  # type: ignore[arg-type]
+        recent_window_days=0,
+        cache_slice_deleter=delete_slices,
+    )
+    await _seed_dates(engine, ["2025-05-01", "2025-04-01"])
+    events, listings = await engine._sweep_camera(LOC, CAM)
+    assert engine._store.calendar("loc", "cam") == ["2026-01-01", "2025-05-01"]
+    assert evicted == [{("loc", "cam", "2025-04-01")}]
+    # The date listed, the two left out, and the listing of dates.
+    assert [p for _, p in poller.scanned] == [
+        "cam/2026-01-01/",
+        "cam/2025-05-01/",
+        "cam/2025-04-01/",
+    ]
+    assert (events, listings) == (2, 4)
+    assert logged.of("poll.historical.dates_unlisted") == [
+        {"location": "loc", "camera": "cam", "unlisted": 2, "still_there": 1}
+    ]
+
+
+async def test_full_sweep_says_nothing_of_dates_that_have_really_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logged = _Logged()
+    monkeypatch.setattr(tasks, "log", logged)
+    engine, poller = _engine(window=0)
+    poller.empty = {"2025-04-01"}
+    await _seed_dates(engine, ["2025-04-01"])
+    await engine._sweep_camera(LOC, CAM)
+    assert engine._store.calendar("loc", "cam") == ["2026-01-01"]
+    assert logged.of("poll.historical.dates_unlisted") == []

@@ -45,6 +45,7 @@ again only when its cached copy expires (see ``api/proxy.py``).
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -54,8 +55,17 @@ from lsst.ts.rubintv.logging import get_logger
 
 if TYPE_CHECKING:
     from mypy_boto3_s3.client import S3Client
+    from mypy_boto3_s3.type_defs import ListObjectsV2OutputTypeDef
 
 log = get_logger(__name__)
+
+
+class TruncatedListingError(RuntimeError):
+    """A listing ended on a page that said there was more to come.
+
+    The store drops whatever a listing leaves out, so one that stops short
+    must not pass for a whole one.
+    """
 
 
 class DataSource(Protocol):
@@ -144,7 +154,8 @@ class S3Poller:
         paginator = client.get_paginator("list_objects_v2")
         prefix = f"{camera}/"
         dates: set[str] = set()
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix, Delimiter="/"):
+        pages = paginator.paginate(Bucket=bucket, Prefix=prefix, Delimiter="/")
+        for page in _whole(pages, bucket, prefix):
             for entry in page.get("CommonPrefixes", []):
                 date = entry["Prefix"][len(prefix) :].rstrip("/")
                 if is_day_obs(date):
@@ -161,10 +172,34 @@ class S3Poller:
         client: S3Client = self._client_for(location)
         paginator = client.get_paginator("list_objects_v2")
         result: dict[str, str | None] = {}
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        pages = paginator.paginate(Bucket=bucket, Prefix=prefix)
+        for page in _whole(pages, bucket, prefix):
             for obj in page.get("Contents", []):
                 result[obj["Key"]] = obj.get("ETag")
         return result
+
+
+def _whole(
+    pages: Iterable[ListObjectsV2OutputTypeDef], bucket: str, prefix: str
+) -> Iterator[ListObjectsV2OutputTypeDef]:
+    """A listing's pages, failing after the last if it says there are more.
+
+    botocore's paginator asks for the next page with the token the last one
+    gave it, and stops when a page gives none. It stops just the same on a
+    page marked truncated that gives none, and what it has by then is
+    indistinguishable from a whole listing.
+    """
+    truncated = False
+    count = 0
+    for page in pages:
+        count += 1
+        truncated = bool(page.get("IsTruncated"))
+        yield page
+    if truncated:
+        raise TruncatedListingError(
+            f"listing of s3://{bucket}/{prefix} stopped after {count} page(s), "
+            "the last marked truncated with no token for the next"
+        )
 
 
 if TYPE_CHECKING:

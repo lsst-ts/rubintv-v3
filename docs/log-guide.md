@@ -112,7 +112,12 @@ history sweep logs `poll.recent.start` / `poll.recent.done` (the last
 `poll.historical.done`, then `poll.historical.idle` once, when the notice
 clears. `poll.historical.error` means the sweep failed and will retry in a
 minute. A date opened on demand logs `poll.scan.error` if its listing
-fails.
+fails. A traceback ending in `TruncatedListingError` means the bucket
+answered a listing with a page marked incomplete and no way to ask for the
+rest: the listing is thrown away, as one that failed is, and tried again.
+`poll.historical.dates_unlisted` means the listing of a camera's dates
+left out dates that still hold objects; they are kept, and a camera that
+logs it on every sweep has a listing the storage admins should look at.
 
 **Dates or images disappeared.** `store.reconcile.stale` and
 `store.reconcile.date_dropped` record entries and whole dates dropped
@@ -248,6 +253,7 @@ camera it failed on.
 | `poll.historical.idle` | info | The location's history is complete for the first time since startup or a rescan; its "loading history" notice clears. |
 | `poll.historical.error` | error | The recent pass or the sweep failed; traceback attached. Retried after 60 s from the camera it failed on, and the loading notice stays up meanwhile. |
 | `poll.historical.rescan` | info | A rescan was requested (by an admin flush) and starts now. |
+| `poll.historical.dates_unlisted` | warning | The listing of a `camera`'s dates left out `unlisted` dates the index holds, and `still_there` of them turned out to hold objects when listed themselves. Those are kept; the rest were empty and dropped (each logs `store.reconcile.date_dropped`). Not logged when every date left out was empty, which is the ordinary case of dates deleted from the bucket. |
 | `poll.scan` | info / debug | One listing: `scope` (`day`, `recent`, `historical` or `on-demand`), `location`, `prefix`, `keys` and `slices_touched`. `info` when it changed the index. One that changed nothing is logged, at `debug`, only when made on demand: the loops make theirs by the hundred (the current day has one per camera every second, a recent pass one per camera per day), and each loop's own line counts them (`poll.current.heartbeat`, `poll.previous.refresh`, `poll.recent.done`, `poll.recent.refresh`, `poll.historical.done`). |
 | `poll.scan.error` | error | Listing a date opened on demand failed. |
 | `poll.scan.empty_cached` | debug | A date opened on demand is already known to be empty, so it isn't listed again. |
