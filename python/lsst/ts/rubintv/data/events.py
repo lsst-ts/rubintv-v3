@@ -22,8 +22,8 @@
 """Core value types for the data layer.
 
 ``Event`` is a parsed channel artifact. ``ObjectEvent`` is the normalised
-created/removed signal a ``DataSource`` emits — nothing downstream cares
-whether it came from a poll listing or a Kafka message. ``StoreChange`` is the
+created/removed signal a source emits — nothing downstream cares whether it
+came from a poll listing or a bucket notification. ``StoreChange`` is the
 coarse "something changed" the ``EventStore`` publishes to the bus.
 """
 
@@ -69,12 +69,17 @@ class ObjectKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ObjectEvent:
-    """A normalised object change from a ``DataSource``.
+    """A normalised object change, from a listing or a push source.
 
-    ``etag`` is what the listing reported, if anything. The store looks at
-    it only for objects rewritten in place (``metadata.json`` and the night
-    report); everything else is indexed by presence. ``size`` is unset by
-    ``S3Poller`` and unused.
+    A listing reports only CREATED: what it leaves out is what has gone,
+    and the store works that out by reconciling against it. A push source
+    reports REMOVED as well, which ``PollEngine.ingest`` takes as a reason
+    to list the date again, not as the removal itself.
+
+    ``etag`` is what the source reported, if anything, with or without its
+    quotes. The store looks at it only for objects rewritten in place
+    (``metadata.json`` and the night report); everything else is indexed by
+    presence. ``size`` is unset by ``S3Poller`` and unused.
     """
 
     kind: ObjectKind

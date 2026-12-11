@@ -21,8 +21,8 @@
 
 """Background tasks that fill the EventStore.
 
-All tasks push into the store via the same ``DataSource``, so they share one
-code path and differ only in *what* they scan and *how often*:
+All tasks list through the same ``DataSource``, so they share one code path
+and differ only in *what* they scan and *how often*:
 
 - current-day poller: today's prefixes, fast loop (~1s)
 - previous-day poller: yesterday's prefixes every ``previous_day_refresh``
@@ -50,6 +50,13 @@ current-day poller and yesterday to the previous-day poller.
 Day rollover (UTC-12) is detected by the current-day loops and published
 as a ``dayChange``, once, by the first to notice, so clients reset their
 live views.
+
+A push source (bucket notifications) is not one of these tasks and none is
+built. What it would report goes to ``PollEngine.ingest``: objects written
+are indexed as they arrive, and an object removed has its date listed again.
+No loop owns a day against it, since it can add to any date at any moment;
+instead a listing that began before a push added to its date isn't
+reconciled against, and the date waits for the next listing.
 
 Polling latency floor (USDF measurement, 2026-05-29)
 ----------------------------------------------------
@@ -93,15 +100,17 @@ Conclusions encoded in this module:
 from __future__ import annotations
 
 import asyncio
+import itertools
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 
 from lsst.ts.rubintv.config.models import Camera, Location, Models
 from lsst.ts.rubintv.data.dayobs import get_current_day_obs, recent_day_obs
-from lsst.ts.rubintv.data.events import StoreChange
-from lsst.ts.rubintv.data.source import S3Poller, ScanResult
+from lsst.ts.rubintv.data.events import ObjectEvent, ObjectKind, StoreChange
+from lsst.ts.rubintv.data.parser import is_day_obs
+from lsst.ts.rubintv.data.source import DataSource, ScanResult
 from lsst.ts.rubintv.data.store import EventStore, ScanScope
 from lsst.ts.rubintv.logging import get_logger
 
@@ -148,6 +157,11 @@ _ON_DEMAND_MAX_CONCURRENCY = 3
 # client repeatedly requesting valid-but-nonexistent dates doesn't re-scan S3
 # every time. Bounded (FIFO eviction) so the memo itself can't grow unbounded.
 _ON_DEMAND_EMPTY_MAX = 4096
+
+# How many camera-dates to remember a push source's last addition to. One
+# matters only while a listing that began before it is still on its way to
+# the store, so this is far more than are ever needed at once.
+_PUSHED_MAX = 4096
 
 # How often a location whose current-day cycles keep failing logs the
 # traceback again. It retries every interval, and a line for each attempt
@@ -296,7 +310,7 @@ class PollEngine:
         self,
         models: Models,
         store: EventStore,
-        poller: S3Poller,
+        poller: DataSource,
         *,
         poll_interval: float = 1.0,
         previous_day_refresh: float = 2 * 60,
@@ -342,6 +356,14 @@ class PollEngine:
         # valid-but-nonexistent date doesn't buy one S3 listing per request.
         # A later real change is still picked up by the periodic sweep.
         self._on_demand_empty: OrderedDict[tuple[str, str, str], None] = OrderedDict()
+        # The order listings began and a push source added to the index in:
+        # each takes the next number. ``_pushed`` is the number of the last
+        # addition to each (location, camera, date); a listing that began
+        # before it can't have seen what was added, and isn't reconciled
+        # against (see ``ingest``). A count, not a clock, so two that fall
+        # in the same instant still have an order.
+        self._order = itertools.count(1)
+        self._pushed: OrderedDict[tuple[str, str, str], int] = OrderedDict()
         self._ready_fired = False
         # Per-camera cold-start progress. Each camera is mutated only from
         # its location's historical loop, read by the status endpoint —
@@ -827,9 +849,10 @@ class PollEngine:
         applied.
         """
         prefix = f"{camera}/{date}/"
+        began = next(self._order)
         result = await asyncio.to_thread(self._poller.scan, location, prefix)
         await self._apply_scan(scope, location, prefix, result)
-        await self._reconcile_day(location, camera, date, result)
+        await self._reconcile_day(location, camera, date, result, began)
         return len(result.events)
 
     async def _apply_scan(
@@ -862,9 +885,22 @@ class PollEngine:
         return touched
 
     async def _reconcile_day(
-        self, location: str, camera: str, day: str, result: ScanResult
+        self, location: str, camera: str, day: str, result: ScanResult, began: int
     ) -> None:
-        """Reconcile a single-date listing against the store."""
+        """Reconcile a single-date listing against the store. ``began`` is
+        the listing's place in ``_order``.
+
+        Not if a push source has added to the date since the listing began:
+        the listing may predate what was added, and reconciling against it
+        would drop that until something listed the date again. The date's
+        next listing reconciles it. Nothing may be awaited between this
+        check and the store's own, or a push could land in between.
+        """
+        if self._pushed.get((location, camera, day), 0) > began:
+            log.debug(
+                "poll.reconcile.deferred", location=location, camera=camera, date=day
+            )
+            return
         outcome = await self._store.reconcile(
             (location, camera),
             result.keys,
@@ -1034,9 +1070,10 @@ class PollEngine:
         prefix = f"{camera}/{date}/"
         try:
             async with self._on_demand_sem:
+                began = next(self._order)
                 result = await asyncio.to_thread(self._poller.scan, location, prefix)
             await self._apply_scan("on-demand", location, prefix, result)
-            await self._reconcile_day(location, camera, date, result)
+            await self._reconcile_day(location, camera, date, result, began)
         except Exception:  # noqa: BLE001 - on-demand is best-effort
             log.exception(
                 "poll.scan.error", scope="on-demand", location=location, prefix=prefix
@@ -1045,6 +1082,62 @@ class PollEngine:
         if not result.events:
             self._remember_empty((location, camera, date))
         return len(result.events)
+
+    # -- a push source ---------------------------------------------------
+
+    async def ingest(self, events: Iterable[ObjectEvent]) -> None:
+        """Take what a push source reports: objects as they are written
+        and removed (bucket notifications), not listings.
+
+        An object written is indexed at once, and its slice persisted, as
+        one found by a listing is. An ETag that differs from the one held
+        is how a ``metadata.json`` or night-report object rewritten in
+        place is noticed.
+
+        An object removed is not taken out on the notification's word (see
+        ``EventStore._mutate`` for why that can't be done safely). Its date
+        is listed again, and the listing removes what has gone. Today and
+        yesterday are left to the loops that list them anyway. A listing
+        that fails is logged and not raised: the next recent pass or full
+        sweep lists the date.
+
+        Notifications may come late, twice or not at all, so none of this
+        replaces the listings; it only makes the index current sooner than
+        they would.
+        """
+        created: list[ObjectEvent] = []
+        removed: set[tuple[str, str, str]] = set()
+        now = next(self._order)
+        for event in events:
+            where = _camera_date(event.key)
+            if where is None:
+                continue  # nothing the index would hold
+            key = (event.location, *where)
+            if event.kind is ObjectKind.CREATED:
+                created.append(event)
+                # Before the store has it, so no listing that began earlier
+                # can be reconciled in between.
+                self._pushed[key] = now
+                self._pushed.move_to_end(key)
+            else:
+                removed.add(key)
+        while len(self._pushed) > _PUSHED_MAX:
+            self._pushed.popitem(last=False)
+        if created:
+            touched = await self._store.apply(created)
+            await self._persist_slices(touched)
+            if touched:
+                log.info("poll.push", events=len(created), slices_touched=len(touched))
+        live = self._live_days()
+        for location, camera, date in sorted(removed):
+            if date in live:
+                continue
+            try:
+                await self._list_date("push", location, camera, date)
+            except Exception:  # noqa: BLE001 - the listings catch it later
+                log.exception(
+                    "poll.push.error", location=location, prefix=f"{camera}/{date}/"
+                )
 
     def _remember_empty(self, key: tuple[str, str, str]) -> None:
         """Record a date that scanned empty (bounded FIFO)."""
@@ -1154,3 +1247,11 @@ class PollEngine:
         self._on_demand_empty.clear()
         for poll in self._polls.values():
             poll.rescan.set()
+
+
+def _camera_date(key: str) -> tuple[str, str] | None:
+    """The camera and date an object key is under, or ``None`` if it isn't
+    under a date: every key the index holds is ``{camera}/{date}/...``."""
+    camera, _, rest = key.partition("/")
+    date, slash, _ = rest.partition("/")
+    return (camera, date) if camera and slash and is_day_obs(date) else None

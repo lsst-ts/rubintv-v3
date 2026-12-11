@@ -24,7 +24,8 @@
 Three decoupled pieces (see the design doc, Phase 2):
 
 - :mod:`rubintv.data.source` — ``DataSource`` emits ``ObjectEvent``s
-  (how objects arrive: polling now, Kafka later).
+  (how objects arrive: by listing now; a push source later, through
+  ``PollEngine.ingest``).
 - :mod:`rubintv.data.store` — ``EventStore`` indexes them (the single
   source of truth the API reads).
 - :mod:`rubintv.data.bus` — ``EventBus`` fans ``StoreChange``s out to
