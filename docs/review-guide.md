@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 515 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 517 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -415,8 +415,8 @@ Safe to skim.
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
   `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`,
-  `ff50460`, `97e1897`, `b290ce8`, and the commit that noted the
-  corrected comments.
+  `ff50460`, `97e1897`, `b290ce8`, `2e1e860`, and the commit that noted
+  the required site.
 
 ---
 
@@ -448,7 +448,8 @@ Highest-risk items to scrutinise: the WebSocket-pump death and the
     real USDF locations with `admin_for: ["*"]`, so a pod that booted with a
     missing/wrong `RAPID_ANALYSIS_LOCATION` granted admin to any
     authenticated user. The wildcard is now fail-closed behind
-    `RUBINTV_ALLOW_ADMIN_WILDCARD` (named admins still apply). Also:
+    `RUBINTV_ALLOW_ADMIN_WILDCARD` (named admins still apply; group 79
+    removes the default site and this switch with it). Also:
     `controls/set` restricted to config-defined keys; night-report link
     URLs scheme-validated (XSS); proxy path segments validated; on-demand
     backfill capped + memoised; `prune_dates` race fixed; blocking cache I/O
@@ -2167,6 +2168,40 @@ by. The second is a small fix that the reading turned up; review
   `between770_786` (both ends included, as before), one number as
   itself, and a value the old app made nothing of sets no filter. The
   tests: the two parametrised ones in `tests/test_legacy_redirects.py`
+
+### 79. A required site, and the admin wildcard as written
+The review's design assessment said the admin-wildcard flag of group 32
+patched a YAML default instead of fixing the default. This commit
+removes the default and the flag. Review `Settings.site` in
+`config/settings.py`, `_parse_locations` in `config/loader.py` and the
+`admin_for` block at the end of `models/models_data.yaml`. Two things
+here change what a deployment does, so read the entry's last paragraph.
+- `10e6670` Require the site, and honour the admin wildcard as written.
+  A deployment that set no `RAPID_ANALYSIS_LOCATION` ran as `local`,
+  which sees the real USDF buckets and whose `admin_for` entry was
+  `["*"]`. Group 32 closed that with `RUBINTV_ALLOW_ADMIN_WILDCARD`,
+  without which the loader dropped the `*` from any site's list. Open
+  admin then needed the YAML and a variable set in Phalanx to agree,
+  and where they didn't the app admitted nobody: the Tucson teststand,
+  whose values lack the variable, and local development. Now the site
+  has no default, and the app stops at startup without one, with a
+  validation error that names the variable. `local` names `localdev`,
+  the user the Vite proxy signs requests as (`web/vite.config.ts`),
+  and the unused `gha` entry is gone. The variable, the loader's
+  stripping and the `config.admin_wildcard_disabled` warning are
+  removed, so a `*` is honoured as written. `Settings` also sets
+  `hide_input_in_errors`: pydantic reports a missing field with the
+  whole input, which is every setting the environment did supply, the
+  Redis password among them, and that traceback goes to the pod's log.
+  For deployments: Tucson gains the open admin its entry asks for;
+  base is unchanged, and the variable its values set is now ignored;
+  a local `.env` needs `RAPID_ANALYSIS_LOCATION=local`. The tests:
+  `test_a_missing_site_stops_startup` in `tests/test_settings.py`;
+  the three after `test_admin_users_picked_up_from_admin_for` in
+  `tests/test_config.py`; and
+  `test_a_site_that_names_its_admins_admits_only_them` in
+  `tests/test_api.py`, which replaces group 72's test of the wildcard
+  with the setting at its default
 
 ---
 
