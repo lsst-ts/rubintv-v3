@@ -6,7 +6,7 @@ import { useLive } from "../lib/LiveContext";
 //
 // In the header it stays quiet while the connection is up, like the S3 pill,
 // and shows only once the socket has been down for longer than a blip — the
-// one sign on a data page that it has stopped updating.
+// header's sign that the page has stopped updating.
 //
 // `verbose` renders every state (the Status page's WebSocket section), where
 // staying quiet would read as "unknown" rather than "fine".

@@ -24,7 +24,7 @@
 ``Settings`` covers *how this process runs* — which site, where the config
 file and cache live, Redis URL, poll cadence, log format. The *what exists*
 (cameras, channels, locations) is the validated model tree loaded separately
-by :mod:`rubintv.config.loader`.
+by :mod:`lsst.ts.rubintv.config.loader`.
 """
 
 from __future__ import annotations
@@ -56,8 +56,9 @@ class Settings(BaseSettings):
     """Process-level configuration, populated from the environment.
 
     Environment variables are prefixed ``RUBINTV_`` (e.g.
-    ``RUBINTV_PATH_PREFIX``). The one exception is the deployment site, which
-    the Rapid Analysis environment supplies as ``RAPID_ANALYSIS_LOCATION``.
+    ``RUBINTV_PATH_PREFIX``). The exceptions are the names the deployment
+    already supplies: ``RAPID_ANALYSIS_LOCATION`` for the site,
+    ``S3_ENDPOINT_URL`` and ``RA_REDIS_HOST``/``_PASSWORD``/``_PORT``.
     """
 
     model_config = SettingsConfigDict(
@@ -74,11 +75,11 @@ class Settings(BaseSettings):
 
     site: str = Field("local", validation_alias="RAPID_ANALYSIS_LOCATION")
     """Deployment site name; selects which locations are visible. Read from
-    ``RAPID_ANALYSIS_LOCATION`` (set by the Rapid Analysis environment), not
-    the ``RUBINTV_`` prefix — a ``validation_alias`` overrides the prefix for
-    just this field. The Rapid Analysis codes (``BTS``/``TTS``/``SUMMIT``/
-    ``USDF``) are normalised to our internal site names (see
-    ``_RAPID_ANALYSIS_SITE_ALIASES``)."""
+    ``RAPID_ANALYSIS_LOCATION`` (set by the Rapid Analysis environment);
+    ``RUBINTV_SITE`` is read too when that is unset (``populate_by_name``
+    lets the field name through). The Rapid Analysis codes (``BTS``/
+    ``TTS``/``SUMMIT``/``USDF``) are normalised to our internal site names
+    (see ``_RAPID_ANALYSIS_SITE_ALIASES``)."""
 
     @field_validator("site", mode="before")
     @classmethod
@@ -140,9 +141,9 @@ class Settings(BaseSettings):
 
     cache_dir: Path | None = Path("/scratch")
     """PVC cache directory for warm starts. Defaults to /scratch, the PVC
-    mount used in deployments; when the directory is missing or unwritable
-    (pods without a PVC, local dev) the cache disables itself with a single
-    warning. ``None`` disables it explicitly."""
+    mount used in deployments. A missing directory is created; when it
+    can't be (pods without a PVC, local dev) the cache disables itself with
+    a ``cache.disabled`` warning. ``None`` disables it explicitly."""
 
     redis_url: str | None = None
     """Redis connection URL. ``None`` disables detector/admin live updates,
@@ -248,12 +249,15 @@ class Settings(BaseSettings):
     their tokens are configured."""
 
     poll_interval_seconds: float = 1.0
-    """Current-day poll cadence."""
+    """Seconds the current-day poller sleeps between cycles. A cycle's own
+    time comes on top, so cycles start further apart than this."""
 
     recent_window_days: int = 30
-    """On cold start, scan this many recent observing-days per camera before
-    the full back-catalogue sweep, so recent history is viewable in seconds.
-    ``0`` disables the recent-first phase (full sweep only)."""
+    """The recent window, in observing-days. Each round of the historical
+    scan (at startup, every 12h, after a flush) lists these days per camera
+    before the full sweep, so recent history is viewable in seconds, and
+    the periodic recent pass re-lists them. ``0`` disables both (full sweep
+    only)."""
 
     previous_day_refresh_seconds: float = 2 * 60
     """How often the previous observing day is re-scanned. It goes on
@@ -286,9 +290,10 @@ class Settings(BaseSettings):
     (and so in the disk cache) while set."""
 
     metadata_preload_days: int = 3
-    """On cold start, pre-fetch metadata.json for this many of the most recent
-    dates per camera into the in-memory LRU, so the first table view of a
-    recent date is a warm hit instead of a cold S3 stream. Bounded by the
+    """After each camera's recent scan at startup (and again with each 12h
+    round), pre-fetch metadata.json for this many of its most recent dates
+    into the in-memory LRU, so the first table view of a recent date is a
+    warm hit instead of a cold S3 fetch. Bounded by the
     cache's own LRU size and by the dates actually present. ``0`` disables
     preloading (metadata stays purely on-demand)."""
 

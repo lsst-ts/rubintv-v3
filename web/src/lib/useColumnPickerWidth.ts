@@ -57,7 +57,7 @@ export function useColumnPickerWidth(
       pop.toggleAttribute("data-resizable", max > min);
     };
     apply();
-    // The content edge moves with the window (and any sidebar toggle).
+    // The content edge moves with the window.
     if (!main) return;
     const ro = new ResizeObserver(apply);
     ro.observe(main);

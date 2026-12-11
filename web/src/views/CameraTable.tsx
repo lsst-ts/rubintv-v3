@@ -73,8 +73,9 @@ function loadFailure(date: string, error: Error, connectionDown: boolean): strin
   return `Can't load ${date}: ${why}. Reload the page to try again.`;
 }
 
-// The main camera view: date picker, per-seq-num table with channel columns
-// and metadata columns, per-day artifacts. Subscribes to the camera topic so
+// The main camera view: toolbar, per-seq-num table with channel columns
+// and metadata columns, per-day artifacts (the date is picked in the shell's
+// topbar, see Layout). Subscribes to the camera topic so
 // new rows appear live (today) without a reload. The Nightly Summary is
 // reached from the shell's tab, shown on the nights that have one.
 export function CameraTable() {
@@ -213,7 +214,7 @@ export function CameraTable() {
   // Per-row action links/buttons, driven by per-camera config. Each is shown
   // only when its template is configured. {dev} and {siteLoc} are fixed for the
   // running instance; {dayObs}/{seqNum}/{controller} vary per row and are
-  // filled inside the row map below.
+  // filled per row in CameraDataTable (see Row).
   // The image viewer only resolves on the summit/base internal networks, so the
   // column is dropped at every other location even when the camera config
   // carries a template (see hasImageViewer).
@@ -234,8 +235,8 @@ export function CameraTable() {
     }),
     [location, dev],
   );
-  // Columns are the union of the configured columns (which carry order and
-  // tooltip descriptions) and every key actually present in the metadata —
+  // Columns are the union of the configured columns (which give the order;
+  // the config's descriptions aren't shown) and every key actually present in the metadata —
   // metadata.json routinely carries far more fields than the config names,
   // and the old app surfaced all of them. Configured columns come first (in
   // config order); data-only keys follow, sorted case-insensitively. Keys
@@ -394,7 +395,8 @@ export function CameraTable() {
 
   // The full ordered column model: sticky seq, channel chips, per-row action
   // columns (only those configured), then the visible metadata columns. The
-  // angled-header overlay draws a label per non-seq column.
+  // angled-header overlay draws a label for each channel and metadata column;
+  // seq keeps its label in its <th>, and the action columns have none.
   const columns = useMemo(() => {
     const cols: { key: string; label: string }[] = [
       { key: "seq", label: "Seq.No" },

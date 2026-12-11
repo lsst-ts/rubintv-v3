@@ -1,8 +1,9 @@
 import { useNow, utcClock } from "../lib/lastPoll";
 
 // Header clocks: a live UTC wall clock, and — for cameras that have a
-// time_since_clock configured, on the current (live) date only — a "time since
-// last image" clock derived from the newest exposure's "Date begin" timestamp.
+// time_since_clock configured, on the camera's newest date with data only
+// (which needn't be the live day) — a "time since last image" clock derived
+// from the newest exposure's "Date begin" timestamp.
 // Both tick once a second. Mirrors the design's LiveStatusPill.
 
 const pad = (n: number) => String(n).padStart(2, "0");

@@ -36,7 +36,8 @@ on-disk formats exist:
 *Old* (before 2026-01-08) — a JSON **object** whose values' Python types
 imply the item type: a string is ``multiline``, a plain object is
 ``keyvalues``, and a list of ``{label, url}`` is ``links``. The map key
-doubles as both ``key`` and ``title``. These are converted to the new
+doubles as both ``key`` and ``title``, except for the ``text_NNN`` strings,
+which are joined under one "Efficiency" item. These are converted to the new
 shape here (``label`` is renamed to ``text`` so both paths emit one
 consistent links shape).
 

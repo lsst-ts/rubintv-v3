@@ -76,8 +76,8 @@ class MetadataRef:
 class NightReportRef:
     """A reference to a night-report object (text item or plot).
 
-    Internal/route naming stays ``night_report`` (mirrors the S3 prefix); the
-    UI renders a neutral label.
+    The code keeps the ``night_report`` name (mirrors the S3 prefix); the
+    routes and the UI call it the Nightly Summary.
     """
 
     camera: str

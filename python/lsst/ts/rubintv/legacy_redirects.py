@@ -51,7 +51,6 @@ Mapping (paths shown relative to the shared prefix P, e.g. P=/rubintv):
         -> P/{loc}/{cam}/{channel}?date=&seq=
     P/{loc}/{cam}/event?key=<s3 key>
         -> P/{loc}/{cam}/{channel}?date=&seq=
-        -> P/{loc}/{cam}/{channel}?date=&seq=
 
 Endpoints whose old and new shapes are identical (``P/``, ``P/{loc}``,
 ``P/{loc}/{cam}``, ``P/{loc}/{cam}/mosaic``) need no redirect — the SPA
@@ -111,7 +110,7 @@ def build_router(prefix: str) -> APIRouter:
     async def legacy_slac(rest: str, request: Request) -> RedirectResponse:
         # Two-hop: /slac is just the old alias for the /usdf location, so swap
         # the segment and 301 to the equivalent /usdf legacy URL (same shape,
-        # query string intact). That lands on the real legacy handlers above,
+        # query string intact). That lands on the real legacy handlers below,
         # which do the second hop to the new SPA route. Keeping this a plain
         # alias — rather than re-implementing the shape mapping here — means
         # the whole /slac block can be deleted in one piece once no links

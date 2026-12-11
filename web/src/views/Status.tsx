@@ -30,10 +30,12 @@ import type {
 
 // Site-wide operational view of historical-scan progress. Collection is
 // per-camera (recent window first, then the full back-catalogue), so this
-// surfaces each camera's two-stage readiness. Distinct from the per-location,
-// admin-gated control-readback page (Admin.tsx): this is unguarded ops info.
-// Its header also reports the server's three links (see the pills below).
-// Polls /status until every camera's full sweep has completed.
+// surfaces each camera's two-stage readiness. Distinct from the Admin page
+// (Admin.tsx), also site-wide, whose control writes are admin-gated: this is
+// unguarded ops info. Its header also reports the server's three links (see
+// the pills below). The status (/api/health/status) is polled every 5 s for as
+// long as the page is open: this view's own query stops once every camera's
+// full sweep is complete, but the S3 pill and the last-poll times keep asking.
 
 type Stage = "pending" | "recent" | "complete";
 
@@ -398,7 +400,9 @@ export function Status() {
   const { data, dataUpdatedAt, isPending, isError } = useQuery({
     queryKey: ["status"],
     queryFn: () => api.status(),
-    // Keep polling while any camera is still completing its full sweep.
+    // This observer polls while any camera is still completing its full
+    // sweep (S3Status and useLastPoll, mounted below, poll the same key
+    // regardless).
     refetchInterval: (query) => {
       const cams = query.state.data?.cameras ?? [];
       const allDone = cams.length > 0 && cams.every((c) => c.full_complete);

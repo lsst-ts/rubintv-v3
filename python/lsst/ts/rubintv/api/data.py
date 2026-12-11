@@ -21,10 +21,11 @@
 
 """Core data endpoints — thin readers over the EventStore.
 
-Handlers format what the store already holds; the only S3 touch is the
-date-payload backfill, which asks the poll engine to scan a single missing
-date on demand (the proxy is separate). Path params are validated by the
-deps (unknown -> 404).
+Handlers format what the store already holds. Two things here reach S3:
+the date-payload backfill, which asks the poll engine to scan a single
+missing date on demand, and the metadata endpoints, which read a date's
+``metadata.json`` through ``MetadataCache`` (the proxy is separate). Path
+params are validated by the deps (unknown -> 404).
 """
 
 from __future__ import annotations
@@ -111,8 +112,9 @@ async def get_location_detail(
     # ``async`` on purpose (despite no awaits): the store reads below iterate
     # live index dicts that the pollers mutate on the event loop. A sync
     # ``def`` runs on the threadpool, where a mid-iteration mutation raises
-    # "dict changed size during iteration"; loop confinement makes the reads
-    # atomic with respect to ``store.apply``.
+    # "dict changed size during iteration". On the loop, a read can't land
+    # part way through an event being applied. It can land between two
+    # events of one batch: ``store.apply`` yields as it goes.
     groups = [
         CameraGroupOut(
             label=label,

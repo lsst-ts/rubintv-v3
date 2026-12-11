@@ -164,8 +164,6 @@ export function CheckIcon() {
   );
 }
 
-// Six-dot grip for a drag handle. Filled dots (not stroked) so the small grab
-// target reads clearly at icon size; overrides the shared outline style.
 // Corner resize grip: three diagonal strokes hugging the bottom-right corner
 // (flip it with CSS for other corners).
 export function ResizeGripIcon() {
@@ -176,6 +174,8 @@ export function ResizeGripIcon() {
   );
 }
 
+// Six-dot grip for a drag handle. Filled dots (not stroked) so the small grab
+// target reads clearly at icon size; overrides the shared outline style.
 export function DragHandleIcon() {
   return (
     <svg {...base} fill="currentColor" stroke="none">

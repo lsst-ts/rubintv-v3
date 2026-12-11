@@ -10,9 +10,11 @@ import { STALE } from "./queryClient";
 // in the body); now the route resolves to a 404 page instead.
 //
 // The answer is three-valued because it can't be known synchronously: the
-// config arrives over the same /api/locations + /api/cameras queries the views
-// already issue, so React Query dedupes them and this costs no extra request.
-//   "pending" — config still loading; render the view's own skeleton.
+// config arrives over the same /api/locations and
+// /api/locations/{location}/cameras/{camera} queries the views already issue,
+// so React Query dedupes them and this costs no extra request.
+//   "pending" — config still loading; the guard shows a skeleton and holds
+//               the view back.
 //   "valid"   — every param in the URL names a real thing.
 //   "missing" — a param names something the config doesn't have -> 404.
 export type RouteValidity = "pending" | "valid" | "missing";

@@ -46,7 +46,8 @@ const OPTIONS: Array<[ThemeMode, string, () => ReactElement]> = [
   ["dark", "Dark", MoonIcon],
 ];
 
-// `vertical` stacks the segments — used in the collapsed-sidebar left gutter
+// `vertical` stacks the segments. Nothing passes it now: it was for the
+// collapsed sidebar's left gutter, which the NavMenu drawer replaced
 // (see design/from-claude/Camera Table - Sidebar v2.html .theme-seg.vertical).
 export function ThemeToggle({ vertical = false }: { vertical?: boolean }) {
   const [mode, setMode] = useTheme();

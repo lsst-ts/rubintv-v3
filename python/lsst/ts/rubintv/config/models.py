@@ -22,8 +22,9 @@
 """Validated domain models for cameras, channels, and locations.
 
 These replace the loose dict parsing of the old ``models_data.yaml``. The
-loader (:mod:`rubintv.config.loader`) parses YAML into these models and
-fails loudly on bad config (unknown camera references, etc.) at startup.
+loader (:mod:`lsst.ts.rubintv.config.loader`) parses YAML into these
+models and fails loudly on bad config (unknown camera references, etc.) at
+startup.
 
 Every model here refuses a key it doesn't define (``_Strict``): a misspelt
 key would otherwise be dropped and its default used, which for a
@@ -169,7 +170,8 @@ class MosaicViewEntry(_Strict):
 
 
 class ExtraButton(_Strict):
-    """An extra navigation button shown on the camera header."""
+    """An extra navigation button from the old app's config. Parsed and
+    sent with the camera, but the SPA draws nothing from it."""
 
     title: str
     name: str
@@ -286,8 +288,10 @@ class Location(_Strict):
     cameras: list[Camera] = Field(default_factory=list)
     """Resolved Camera objects (populated by the loader from camera_groups)."""
     admin_users: list[str] = Field(default_factory=list)
-    """Resolved admin usernames (the loader copies these from the global
-    ``admin_for`` map, expanding ``*`` to mean 'any authenticated user')."""
+    """The site's admin usernames, copied by the loader from the
+    ``admin_for`` map. A ``*`` (any authenticated user, as the admin gate
+    reads it) is kept only when ``RUBINTV_ALLOW_ADMIN_WILDCARD`` is set;
+    otherwise the loader takes it out."""
 
     def camera(self, name: str) -> Camera | None:
         """Return the named camera, or ``None`` if not at this location."""

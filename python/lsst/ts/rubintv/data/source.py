@@ -117,7 +117,7 @@ class S3Poller:
 
     def __init__(self, client_for: ClientFactory) -> None:
         self._client_for = client_for
-        # location -> bucket name, filled lazily from the client factory.
+        # location -> bucket name, as ``register_bucket`` was told.
         self._buckets: dict[str, str] = {}
 
     def register_bucket(self, location: str, bucket: str) -> None:

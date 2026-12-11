@@ -14,8 +14,9 @@ import { ProxiedImg, ProxiedVideo } from "../components/ProxiedMedia";
 // The Channels tab: a responsive grid of latest-frame cards, one per channel,
 // each showing that channel's most recent image (as the server's shrunk copy,
 // api.thumbUrl) or movie (for per-day channels) with its title, live/day tag,
-// and seq/age line. Clicking a card
-// opens that channel's live single-exposure viewer. Ported from the design's
+// and a seq line (plus an "N behind" cue when it lags). A card opens the
+// channel's live viewer or, when it has no frame on the grid's day, the
+// channel's last date with data; a per-day card opens its own viewer. Ported from the design's
 // "Layout A" (design/from-claude/channels-layouts.jsx) into the current v2
 // light design language, driven by the real camera config + date payload.
 
@@ -24,8 +25,8 @@ const VIDEO_EXTS = ["mp4", "webm", "mov"];
 interface LatestMedia {
   src: string | null;
   isVideo: boolean;
-  // Label for the latest exposure ("786" for a seq, "movie"/"stills" for
-  // per-day artifacts).
+  // Label for the latest exposure ("Seq num 786" for a seq, "movie"/"stills"
+  // for per-day artifacts).
   seqLabel: string | null;
   // Numeric latest seq for live channels (null for per-day artifacts, which
   // have no comparable sequence). Drives the cross-card staleness cue.
@@ -40,7 +41,8 @@ interface LatestMedia {
 const STALE_SEQ_LAG = 5;
 
 // Resolve a channel's latest media URL from the date payload. Live channels
-// take the highest seq present; per-day channels use their raw S3 key.
+// take the highest seq present; per-day channels build a proxy URL from the
+// entry's seq segment and extension.
 function latestFor(
   ch: ChannelOut,
   payload: DatePayload | undefined,

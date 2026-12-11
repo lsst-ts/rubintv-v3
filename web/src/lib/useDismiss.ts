@@ -9,9 +9,10 @@ const escapeStack: Array<() => void> = [];
 
 // Calls `onDismiss` when the user clicks/taps outside `ref` or presses Escape,
 // while `active` is true. For popovers (column picker, date picker, filters)
-// that should close on an outside interaction. Listens in the capture phase so
-// it fires before inner handlers, and ignores the pointer event that opened the
-// popover (only pointerdowns after mount dismiss).
+// that should close on an outside interaction. Listens for the pointer in the
+// capture phase, so it fires before inner handlers (Escape is heard as it
+// bubbles), and ignores the pointer event that opened the popover (only
+// pointerdowns after mount dismiss).
 export function useDismiss(
   active: boolean,
   ref: RefObject<HTMLElement | null>,

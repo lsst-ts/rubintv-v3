@@ -22,8 +22,8 @@
 """Shared application state held on ``app.state``.
 
 A small typed container so request handlers and background tasks reach the
-same objects without module-level globals. Phase 2 adds the EventStore and
-event bus here; Phase 1 wires config, the S3 pool, and the readiness flag.
+same objects without module-level globals. The lifespan (``app.py``)
+builds it and wires the poll engine's status reads into it.
 """
 
 from __future__ import annotations
@@ -71,9 +71,12 @@ class AppState:
     """Observing-block guide built from ConsDB; ``None`` when no ConsDB URL
     is configured (the guide page is then hidden)."""
     ready: bool = field(default=False)
+    """Flips true once every location's first current-day poll has ended,
+    failed or stalled. ``/api/health/ready`` answers 503 until then."""
     cache_enabled: bool = field(default=False)
-    """Whether a disk cache is configured. When false, every restart is a
-    full cold load from S3 (no warm start is possible)."""
+    """Whether the disk cache is in use: a cache dir is set and could be
+    created. When false, every restart is a full cold load from S3 (no
+    warm start is possible)."""
     warm_start: bool = field(default=False)
     """Whether a cached snapshot was loaded at boot. When true, the calendar
     was already populated at startup and the ongoing scan is a refresh; when
@@ -104,8 +107,8 @@ class AppState:
     that hasn't."""
     last_poll_age_seconds: Callable[[], float | None] = field(default=lambda: None)
     """Callable returning the seconds since the location furthest behind
-    last finished a current-day poll cycle (the poll engine owns the clock;
-    this reads it); ``None`` until one has."""
+    last had a current-day poll cycle succeed (the poll engine owns the
+    clock; this reads it); ``None`` until one has."""
     location_status: Callable[[], dict[str, LocationPollStatus]] = field(default=dict)
     """Callable returning each location's own polling, keyed by location
     (the poll engine owns it; this reads it). The six callables above sum
@@ -128,8 +131,6 @@ class AppState:
     )
     """Callable returning per-camera cold-start scan progress, keyed by
     ``(location, camera)`` (the poll engine owns it; this reads it)."""
-    """Flips true once the first data poll completes. Drives the readiness
-    probe so k8s doesn't route traffic to an empty store."""
     redis: RedisInputs | None = field(default=None)
     """The Redis input manager (set in the lifespan). Admin control writes and
     the danger-zone flush go through it; ``None``/disabled when no Redis URL is

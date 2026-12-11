@@ -24,7 +24,8 @@
 ``Event`` is a parsed channel artifact. ``ObjectEvent`` is the normalised
 created/removed signal a source emits — nothing downstream cares whether it
 came from a poll listing or a bucket notification. ``StoreChange`` is the
-coarse "something changed" the ``EventStore`` publishes to the bus.
+coarse "something changed" put on the bus: by the ``EventStore`` when the
+index changes, by the poll engine at day rollover, and by the Redis inputs.
 """
 
 from __future__ import annotations
@@ -107,7 +108,8 @@ ChangeType = Literal[
 
 @dataclass(frozen=True, slots=True)
 class StoreChange:
-    """A coarse change notification published after the store mutates."""
+    """A coarse change notification on the bus. ``location`` is ``"*"`` and
+    ``camera`` empty for the site-wide kinds that come from Redis."""
 
     type: ChangeType
     location: str

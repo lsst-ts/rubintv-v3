@@ -75,10 +75,10 @@ export interface paths {
          * Cache Usage
          * @description Disk cache locations, sizes and troubles, for the Status page.
          *
-         *     Separate from ``/status`` because every page polls that one, and this
-         *     asks the volume. The check of it is waited on for only so long, and the
-         *     sizes, which take a stat of every cached file (thousands on the PVC),
-         *     are measured every few minutes (see ``CacheInspector``).
+         *     Separate from ``/status`` because every camera page polls that one, and
+         *     this asks the volume. The check of it is waited on for only so long,
+         *     and the sizes, which take a stat of every cached file (thousands on the
+         *     PVC), are measured every few minutes (see ``CacheInspector``).
          */
         get: operations["cache_usage_api_health_cache_get"];
         put?: never;
@@ -616,10 +616,10 @@ export interface paths {
          * @description Deployment bootstrap the SPA reads at startup.
          *
          *     ``site`` is the deployment site name (``RAPID_ANALYSIS_LOCATION``:
-         *     ``summit``, ``usdf-k8s``, ``local`` …). The frontend uses it to label
-         *     the header — which processing banner to show and whether to flag a
-         *     non-prod instance — since where the *pod* runs is distinct from which
-         *     location's bucket is being viewed.
+         *     ``summit``, ``usdf-k8s``, ``local`` …). The frontend uses it for the
+         *     header's non-prod notice: a ``local``, ``gha`` or ``test`` site is
+         *     flagged whatever the instance env says. The processing banner goes
+         *     by the location in view, not by this.
          */
         get: operations["app_config_api_config_get"];
         put?: never;
@@ -922,7 +922,8 @@ export interface components {
         };
         /**
          * DatePayload
-         * @description Everything needed to render a camera table for one date.
+         * @description What the index holds for one camera and date: the channel data
+         *     behind a camera table. The table's metadata is fetched separately.
          */
         DatePayload: {
             /** Date */

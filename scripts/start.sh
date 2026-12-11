@@ -30,7 +30,7 @@ if [ -n "$DDV_DEPLOY_BRANCH" ]; then
     fi
     ddv_status=$?
     # Non-fatal, but never quiet: the failure is otherwise a couple of lines
-    # buried under a few hundred lines of `pub get` output, and the app comes
+    # buried under a few hundred lines of npm output, and the app comes
     # up looking healthy. 124 is timeout(1)'s "deadline hit" status.
     if [ "$ddv_status" -ne 0 ]; then
         if [ "$ddv_status" -eq 124 ]; then

@@ -4,9 +4,9 @@ import { api } from "../lib/api";
 import { utcClock } from "../lib/lastPoll";
 import { locationsWhere, pollFor } from "../lib/pollStatus";
 
-// S3-connectivity indicator beside the live (WebSocket) pill. The 'live' pill
-// shows the browser↔app-server WS; this shows whether the app server is
-// reaching the S3 bucket. It stays quiet when healthy and surfaces three
+// S3-connectivity indicator beside the tab's connection notice
+// (ConnectionStatus). That one shows the browser↔app-server WebSocket; this
+// shows whether the app server is reaching the S3 bucket. It stays quiet when healthy and surfaces three
 // escalating states the operator would otherwise only find in the logs:
 //   - amber 'S3 slow'        — the last poll cycle was unusually slow, an
 //                              early warning of a degrading link;

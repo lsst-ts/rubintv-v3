@@ -23,7 +23,7 @@
 
 Run with::
 
-    uv run uvicorn rubintv.main:app --reload
+    uv run uvicorn lsst.ts.rubintv.main:app --reload
 """
 
 from __future__ import annotations

@@ -59,7 +59,7 @@ _Key = tuple[str, str, str]
 # recently read dates are dropped. A count would not bound memory: a busy
 # LSSTCam night is over 10 MB and a quiet camera's a few kB. Each entry is
 # held twice, as the text to serve and the rows to diff against, and once
-# more, a tenth the size, compressed (if it has been asked for whole): the
+# more, about a seventh the size, compressed (if asked for whole): the
 # resident cost is about 2.5 times this.
 _MAX_BYTES = 256 * 1024 * 1024
 

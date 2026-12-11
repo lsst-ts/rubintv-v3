@@ -21,12 +21,10 @@ interface Props {
   camera?: string;
 }
 
-// What to show given the status payload and the camera in view (if any).
-// Returns null when nothing should be shown — used both for rendering and to
-// decide whether to keep polling.
-// The inline pill shows a short label; the fuller sentence rides along as a
-// tooltip. Returns null when nothing should be shown — used both for rendering
-// and to decide whether to keep polling.
+// What `bannerState` works out from the status payload and the camera in view
+// (if any). The inline pill shows a short label; the fuller sentence rides
+// along as a tooltip. `bannerState` returns null when nothing should be shown —
+// used both for rendering and to decide whether to keep polling.
 interface BannerState {
   label: string;
   title: string;

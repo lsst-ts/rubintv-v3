@@ -22,9 +22,11 @@
 """Serve the built SPA with a deep-link catch-all.
 
 In production the React build (``web/dist``) is served by FastAPI: hashed
-assets under ``/assets`` with long cache lifetimes, and a catch-all that
-returns ``index.html`` for any non-API path so client-side deep links
-survive a hard reload (the multi-tab guarantee, Decision 7).
+assets under ``/assets``, and a catch-all that returns ``index.html`` for
+any non-API path so client-side deep links survive a hard reload (the
+multi-tab guarantee, Decision 7). The assets go out with an ETag and no
+``Cache-Control``, so a browser decides for itself how long to keep one;
+``index.html`` is sent ``no-cache``.
 
 Registered last, so it never shadows ``/api``, ``/ws``, or sub-app mounts.
 If the build directory is absent (dev, where Vite serves the SPA), the
@@ -32,7 +34,8 @@ catch-all is not installed.
 
 One image serves every deployment, whatever its prefix, so the build can't
 know where it lives: Vite builds with a relative base (``./``) and
-``index.html`` is rewritten as it is served (:func:`render_index`).
+``index.html`` is rewritten once, when the app starts
+(:func:`render_index`).
 
 The page is sent with a ``frame-ancestors`` policy, so only pages of the
 app's own origin (and any listed in ``RUBINTV_FRAME_ANCESTORS``) can show

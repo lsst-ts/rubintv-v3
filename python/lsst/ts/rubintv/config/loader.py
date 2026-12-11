@@ -34,8 +34,9 @@ yields an empty location list.
 
 What is refused, each with a ``ConfigError`` naming the item at fault:
 
-- a key that nothing reads, at the top level or in any item (a misspelt
-  key would otherwise be dropped and its default used);
+- a key that nothing reads, at the top level or in any item but an admin
+  menu's, whose items keep only their ``label`` (a misspelt key would
+  otherwise be dropped and its default used);
 - a key written twice in one YAML mapping (YAML keeps the last and says
   nothing);
 - two locations, cameras, channels of one camera, cluster-status sets or
@@ -132,7 +133,7 @@ def _validate(model: type[_M], body: Any, what: str) -> _M:  # noqa: UP047
 
 
 def _rows(raw: Any, section: str) -> list[dict[str, Any]]:
-    """A top-level section that is a list of mappings."""
+    """A section that must be a list of mappings (``None`` is empty)."""
     if raw is None:
         return []
     if not isinstance(raw, list) or not all(isinstance(r, dict) for r in raw):
@@ -507,9 +508,9 @@ def _parse_locations(
                     seen.add(name)
         body["cameras"] = resolved
 
-        # admin_users: the per-site list from admin_for. ``["*"]`` is a
-        # wildcard meaning 'any authenticated user'; preserved verbatim and
-        # honoured by the admin gate.
+        # admin_users: the per-site list from admin_for, less the "*"
+        # wildcard unless it was allowed above. A "*" that is left means
+        # 'any authenticated user' to the admin gate.
         body["admin_users"] = list(site_admins)
 
         locations.append(_validate(Location, body, what))

@@ -32,7 +32,7 @@ import {
 } from "../lib/shortcuts";
 
 // The deployment site (RAPID_ANALYSIS_LOCATION) from /api/config, used to label the
-// header. Undefined until it resolves — the env strip goes by the declared
+// header. Undefined until it resolves — the env notice goes by the declared
 // instance env (and a localhost check) meanwhile, so dev still flags at once.
 function useSite(): string | undefined {
   const { data } = useQuery({
@@ -111,11 +111,11 @@ export function Layout() {
   // this view is doing.
   const banner = onCamera ? processingBanner(location, camera) : null;
 
-  // A full-width strip warning that this isn't production. It shows if the
-  // backend site is a non-prod shape (local/gha/test), the deployment declares
-  // itself dev (RUBINTV_INSTANCE_ENV), or the page is on localhost. Shown on
-  // every full-shell route, but not on headerless embeds (bare chromeless
-  // tiles).
+  // The warning that this isn't production: a full-width strip on Home, a pill
+  // in the topbar strip on every inner page. It shows if the backend site is a
+  // non-prod shape (local/gha/test), the deployment declares itself dev
+  // (RUBINTV_INSTANCE_ENV), or the page is on localhost. Not shown on
+  // headerless embeds (bare chromeless tiles).
   const env = instanceEnv(site);
   const ENV_LABELS: Record<string, string> = {
     localhost: "Localhost — development server",
@@ -133,7 +133,7 @@ export function Layout() {
   const envTag = ENV_TAGS[env] ?? "";
   // A camera can have no tabs (live-view cameras with no night report), in
   // which case the topbar is laid out like the non-camera pages — no tabs row,
-  // so the status pills get the bottom padding they'd otherwise lack. While
+  // so the title row gets the bottom padding the tabs would have supplied. While
   // the config is pending the row is kept, holding its place.
   const hasTabs = onCamera && (cameraPending || tabs.length > 0);
 
@@ -237,8 +237,8 @@ export function Layout() {
     );
   }
 
-  // The Home (index) route is the full-bleed launcher — the one place that
-  // carries the brand — and it draws its own floating NavMenu. So it renders
+  // The Home (index) route is the full-bleed launcher, headed by the brand
+  // band, and it draws its own floating NavMenu. So it renders
   // WITHOUT the wayfinding topbar (which would otherwise duplicate the "home"
   // breadcrumb and the drawer). Every inner page (a location, a camera, or a
   // system page) gets the topbar. Home is the only route with neither a
@@ -288,8 +288,8 @@ export function Layout() {
   return (
     <div className="app-root">
       <div className="main main--full">
-        {/* Without the tabs row the status pills would sit flush on the
-            topbar's bottom border; pad the bottom in that case. */}
+        {/* Without the tabs row the title and date would sit flush on the
+            topbar's bottom border; `no-tabs` pads the bottom in that case. */}
         <header
           ref={measureTopbar}
           className={"topbar" + (hasTabs ? "" : " no-tabs")}
@@ -361,8 +361,8 @@ export function Layout() {
                     the full state itself, so it's left off there. */}
                 {nav.system !== "status" && <ConnectionStatus />}
                 {/* S3 connectivity is only meaningful (and only actionable)
-                    while viewing a camera's images, so — like the historical
-                    refresh pill — it's scoped to camera pages. */}
+                    while viewing a camera's images, so it's scoped to camera
+                    pages. (The historical-scan pill after it is not.) */}
                 {onCamera && <S3Status linkToStatus location={location} />}
                 {/* Historical-scan notice sits with the other status signals
                     as a compact inline pill, not a full-width banner. Scan

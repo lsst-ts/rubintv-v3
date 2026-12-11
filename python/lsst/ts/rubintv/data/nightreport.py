@@ -21,10 +21,11 @@
 
 """Assemble night-report content for a date from S3.
 
-The store holds the set of night-report object keys (presence); the content
-— structured text items (``*_md.json``) and plot objects grouped by folder
-— is fetched here on demand. Internal naming stays ``night_report`` (mirrors
-the S3 prefix); the UI renders a neutral label.
+The store holds the night-report object keys (and their ETags). The text
+items (``*_md.json``) are fetched here on demand; the plots are only named
+here, grouped by folder, and the proxy serves their bytes. The code keeps
+the ``night_report`` name (mirrors the S3 prefix); the routes and the UI
+call it the Nightly Summary.
 
 Historical night reports do not mutate; the current day's text and plots
 are rewritten under the same keys after every exposure, so the text is read

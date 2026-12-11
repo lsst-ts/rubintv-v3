@@ -87,8 +87,8 @@ def is_release() -> bool:
     The Dockerfile bakes ``RUBINTV_GIT_SHA`` in at image-build time, so a
     *real* value marks a deployed build. Local development leaves it unset (the
     sha/date come from live ``git`` instead). The Admin header uses this to
-    show the full setuptools-scm version only where it's meaningful — a
-    release image — and to drop the noisy ``dev+g<sha>`` string locally.
+    show the setuptools-scm version (less its ``+g<sha>`` local part) only
+    on a release image, and just the sha and date locally.
 
     A build-arg-less ``docker build`` leaves ``RUBINTV_GIT_SHA`` at its
     ``"unknown"`` default; that is *not* a release (it would otherwise show a

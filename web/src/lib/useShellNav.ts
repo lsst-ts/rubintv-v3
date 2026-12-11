@@ -8,8 +8,8 @@ import { useLiveDay } from "./liveDay";
 import type { CalendarOut, CameraOut } from "./types";
 
 // Derives the app-shell's navigation state from the router + real backend data,
-// so the design's Sidebar/topbar (which in the prototype were driven by local
-// useState) map onto our path-based routes. Active states come from the URL;
+// so the design's topbar (which in the prototype was driven by local
+// useState) maps onto our path-based routes. Active states come from the URL;
 // the camera/location lists come from the same config API the Home/Location
 // views already use.
 
@@ -115,7 +115,7 @@ export interface ShellNav {
   // channel's viewer rather than going to the Table.
   perDayChannel: string | null;
   // Days with a per-night artifact on a configured per-day channel, with the
-  // titles of those channels: the exposure picker marks them, so a night's
+  // titles of those channels: the date picker marks them, so a night's
   // movie can be found from the Table (whose per-day strip links to it).
   perDayMarks: Record<string, string[]>;
   // Whether `date` is the live day (lib/liveDay): its data is still arriving.
@@ -168,7 +168,8 @@ export function useShellNav(): ShellNav {
     staleTime: STALE.config,
   });
 
-  // Camera groups for the active location populate the sidebar's camera list.
+  // The active location's detail. Its camera groups filled the retired
+  // sidebar's camera list; nothing in the shell reads cameraGroups now.
   const locationQ = useQuery({
     queryKey: queryKeys.location(location),
     queryFn: () => api.location(location),

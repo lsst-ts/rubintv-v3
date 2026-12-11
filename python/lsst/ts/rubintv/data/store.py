@@ -77,15 +77,15 @@ _Slot = tuple[LocCam, str, str, SeqNum | None]
 class ScanScope:
     """What a listing actually covered, so reconciliation can't over-prune.
 
-    A listing is authoritative only for the prefix it enumerated. ``dates``
-    of ``None`` means the whole camera was listed (a full ``{camera}/``
-    sweep), so every indexed date is in scope; otherwise only the named
-    dates are, and anything else is left untouched.
+    A listing is authoritative only for the prefix it enumerated. The poll
+    engine lists one camera-date at a time and names that date in
+    ``dates``, so nothing else is touched. ``dates`` of ``None`` puts every
+    indexed date in scope: only ``scripts/check_reconcile.py``, which lists
+    a whole camera, uses it.
 
-    ``protect`` names dates that must survive even when in scope and absent
-    from the listing — the current observing day, whose fast poll loop may
-    have inserted keys *after* a slow sweep enumerated the prefix. Without
-    it, a full sweep could delete today's data the instant it appeared.
+    ``protect`` names dates that survive even when in scope and absent from
+    the listing. The engine no longer passes it: the days a faster loop
+    lists are left out of the slower loops' listings instead.
     """
 
     dates: frozenset[str] | None = None
@@ -117,7 +117,7 @@ class EventStore:
         self._bus = bus or EventBus()
         # (loc, cam) -> date -> DateIndex
         self._dates: dict[LocCam, dict[str, DateIndex]] = defaultdict(dict)
-        # (loc, cam) -> sorted set of dates (calendar)
+        # (loc, cam) -> set of dates (calendar); sorted when read
         self._calendar: dict[LocCam, set[str]] = defaultdict(set)
         # When set, reconcile() computes and logs what it *would* remove but
         # leaves the index untouched. Lets a deployment be observed against a
@@ -152,8 +152,9 @@ class EventStore:
         Used by the admin 'flush historical cache' action: after this the
         store is empty and a triggered rescan cold-rebuilds it from S3. An
         apply that had yielded part way through a batch carries on into the
-        emptied store. Callers that also want the live UI to refresh should
-        publish a calendar/dayChange afterwards.
+        emptied store. Nothing is published here: pages catch up from the
+        ``calendarUpdate`` and ``channelData`` the rescan publishes as it
+        refills the store.
         """
         self._dates.clear()
         self._calendar.clear()
@@ -165,16 +166,17 @@ class EventStore:
     # monopolise the loop and starve in-flight API requests.
     _YIELD_EVERY = 200
     # Yield every N publishes too. The bus queue is bounded (1000) and the
-    # pump drains it only when it gets the loop, so a cold full sweep — one
-    # change per camera-date, thousands in one apply — would otherwise
-    # overflow it and silently drop invalidations. Must stay well under the
-    # queue size; the pump empties the whole queue each time it runs.
+    # pump drains it only when it gets the loop, so one apply that changed
+    # more slices than that (a push batch across many dates; a listing is
+    # one camera-date) would otherwise overflow it, and the bus would drop
+    # the rest with a ``bus.subscriber.slow`` warning. Must stay well under
+    # the queue size; the pump empties the whole queue each time it runs.
     _PUBLISH_YIELD_EVERY = 100
 
     async def apply(self, events: list[ObjectEvent]) -> set[tuple[str, str, str]]:
         """Apply a batch of object events and publish resulting changes.
 
-        Batched so a poll cycle's worth of changes publish together, with
+        Batched so one listing's changes publish together, with
         duplicate StoreChanges coalesced first. Each event is applied whole,
         but a long batch yields to the loop as it goes, so a reader may see
         it part-applied. Only an event that actually altered the index
@@ -202,7 +204,8 @@ class EventStore:
                     continue
                 claimed.add(slot)
             # A date the calendar hasn't seen is a calendar change as well as
-            # a data change; clients refresh the calendar only on that.
+            # a data change; ``channelData`` alone doesn't make a client
+            # refetch the calendar.
             new_date = (
                 change is not None
                 and change.date is not None
@@ -251,7 +254,7 @@ class EventStore:
         """Route an object event to a (loc, cam) and the change it implies.
 
         The third item is the index slot a channel object fills, ``None`` for
-        metadata and night-report objects, which are indexed by key.
+        night-report objects (indexed by key) and metadata (a flag per date).
         """
         loc = event.location
         if (ev := parse_channel_event(event.key)) is not None:
@@ -283,7 +286,7 @@ class EventStore:
         return None
 
     def _mutate(self, kind: ObjectKind, loc_cam: LocCam, event: ObjectEvent) -> bool:
-        """Insert a single object into the indexes (lock held).
+        """Insert a single object into the indexes (awaits nothing).
 
         Only CREATED does anything. Deletion is reconciliation's job (see
         :meth:`reconcile`) — a per-key REMOVED can't be applied safely on its
@@ -308,8 +311,8 @@ class EventStore:
             if ev.is_per_day:
                 # Presence + seq + extension is the whole payload: the rest of
                 # the key is {camera}/{date}/{channel}/, which every caller
-                # already has, and the proxy lists that prefix to find the
-                # actual filename.
+                # already has, and the proxy finds the file under the seq
+                # directory (by its conventional name, else by listing it).
                 ref = PerDayRef(seq=str(ev.seq_num), ext=ev.ext)
                 if idx.per_day.get(ev.channel) == ref:
                     return False
@@ -367,7 +370,8 @@ class EventStore:
         so the slot survives on the strength of the new key alone.
 
         Every removal is logged (``store.reconcile.stale``), because this is
-        the only path that deletes indexed data and it acts on the strength of
+        the only path that drops entries from the index (``clear`` empties it
+        whole) and it acts on the strength of
         a listing: a truncated or mis-scoped listing would otherwise silently
         erase live data with no trace of what went. In ``dry_run`` mode the
         same difference is computed and logged but nothing is mutated, so a
@@ -440,8 +444,8 @@ class EventStore:
     def latest_date(self, location: str, camera: str) -> str | None:
         """The most recent date with data for a camera, or None if it has none.
 
-        Drives the location/sidebar freshness dot without materialising the
-        whole calendar.
+        Drives the fresh/stale dot on the Location page's camera cards
+        without materialising the whole calendar.
         """
         dates = self._calendar.get((location, camera))
         return max(dates) if dates else None
@@ -594,8 +598,9 @@ def _index_keys(observed: set[str]) -> dict[str, _IndexSlice]:
     """Project raw object keys onto the shape the index stores.
 
     Parsing the listing into the same (channel, seq) presence the index holds
-    is what lets reconciliation be a plain set difference — filenames never
-    enter the comparison, so a renamed object matches the slot it backs.
+    is what lets reconciliation be a plain set difference. A channel file's
+    name never enters the comparison, so a renamed frame matches the slot it
+    backs; night-report objects are compared by their whole key.
     """
     slices: dict[str, _IndexSlice] = {}
 
@@ -676,7 +681,7 @@ def _stale_entries(idx: DateIndex, wanted: _IndexSlice) -> StaleEntries:
 
 
 def _apply_stale(idx: DateIndex, stale: StaleEntries) -> None:
-    """Remove the entries ``_stale_entries`` identified (lock held)."""
+    """Remove the entries ``_stale_entries`` identified (awaits nothing)."""
     for channel, gone in stale.seqs.items():
         idx.channels[channel] -= gone
         ext = idx.extensions.get(channel)

@@ -16,9 +16,9 @@ import type { LocationSummary } from "../lib/types";
 // grids are the navigation — three grouped sections of text cards:
 //   1. Processing Locations  (real observing sites, is_teststand === false)
 //   2. Test-stand Locations  (is_teststand === true)
-//   3. Apps                  (Cluster status, if any location has it, +
-//                             mounted sub-apps)
-// Each section is hidden when it has no entries. Ported from the RubinTV Design
+//   3. Apps                  (Cluster status, if any location has it,
+//                             mounted sub-apps, then Scan status and Admin)
+// The two location sections are hidden when empty; Apps always renders. Ported from the RubinTV Design
 // System launcher home (ui_kits/rubintv); cards carry only real data (a
 // location card just its title) — no fabricated blurbs, counts, or camera
 // photos.
