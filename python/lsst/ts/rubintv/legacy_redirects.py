@@ -64,8 +64,12 @@ second hop to the SPA route. Keeping it a plain alias (rather than duplicating
 the shape mapping) means the whole ``/slac`` block can be removed in one piece
 if it's confirmed no links still use it.
 
-The ``?seq_num=`` highlight list on the camera/date pages carries over to the
-new table's ``?seq_filter=`` (both are comma/range seq selectors on that view).
+The ``?seq_num=`` value on the old camera/date pages becomes the new table's
+``?seq_filter=``. The old app took numbers separated by commas and
+highlighted every row from the smallest to the largest, so ``770,786`` was a
+range: it arrives as ``between770_786``, and a single number as itself. The
+new table filters to those rows where the old one highlighted them and
+scrolled there.
 """
 
 from __future__ import annotations
@@ -207,10 +211,30 @@ def build_router(prefix: str) -> APIRouter:
 # --- Pure decode helpers (no router/prefix state). ---
 
 
+# The largest seq number the old app took from ``?seq_num=``.
+_OLD_SEQ_NUM_MAX = 9999
+
+
 def _seq_filter(seq_num: str | None) -> dict[str, str]:
-    """Old ``?seq_num=`` highlight list -> new ``?seq_filter=``
-    (passthrough)."""
-    return {"seq_filter": seq_num} if seq_num else {}
+    """Old ``?seq_num=`` value -> new ``?seq_filter=``.
+
+    Read the way the old app read it: split on commas, only the digits of
+    each piece kept, and a number over 9999 dropped. One number is that
+    row, as a bare value. Several were a range there, smallest to largest,
+    which the new grammar spells ``between{lo}_{hi}`` (both ends included,
+    as before). A value with no number left in it highlighted nothing
+    there and sets no filter here: ``770-786`` is one, its digits running
+    together into a number too large.
+    """
+    numbers = []
+    for piece in (seq_num or "").split(","):
+        digits = "".join(c for c in piece if c in "0123456789")
+        if digits and int(digits) <= _OLD_SEQ_NUM_MAX:
+            numbers.append(int(digits))
+    if not numbers:
+        return {}
+    lo, hi = min(numbers), max(numbers)
+    return {"seq_filter": str(lo) if lo == hi else f"between{lo}_{hi}"}
 
 
 def _from_visit(visit: str) -> tuple[str, str]:

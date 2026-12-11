@@ -33,6 +33,7 @@ asserted Location values carry it, mirroring what a browser sees.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import TEST_PREFIX
@@ -109,11 +110,49 @@ def test_date_historical_sentinel_dropped(client: TestClient) -> None:
 
 
 def test_date_carries_seq_num_as_seq_filter(client: TestClient) -> None:
-    # The old ?seq_num= highlight list survives as the new table's
-    # ?seq_filter=, alongside the moved date.
+    # The old ?seq_num= row survives as the new table's ?seq_filter=,
+    # alongside the moved date.
     assert (
         _location(client, "/summit/lsstcam/date/2025-04-22?seq_num=42")
         == f"{TEST_PREFIX}/summit/lsstcam?seq_filter=42&date=2025-04-22"
+    )
+
+
+@pytest.mark.parametrize(
+    ("seq_num", "seq_filter"),
+    [
+        # The old table highlighted from the smallest to the largest of
+        # the numbers it was given, both included: a range, however many.
+        ("770,786", "between770_786"),
+        ("786,770", "between770_786"),
+        ("10,20,30", "between10_30"),
+        # One number, however often, is one row.
+        ("42,42", "42"),
+        # Only a piece's digits counted, and an empty piece not at all.
+        (" 770 , 786x,", "between770_786"),
+        # A number over 9999 was dropped: the rest still stand.
+        ("5,10000", "5"),
+    ],
+)
+def test_seq_num_range_becomes_a_between_filter(
+    client: TestClient, seq_num: str, seq_filter: str
+) -> None:
+    loc = _location(client, f"/summit/lsstcam/date/2025-04-22?seq_num={seq_num}")
+    assert loc == (
+        f"{TEST_PREFIX}/summit/lsstcam?seq_filter={seq_filter}&date=2025-04-22"
+    )
+
+
+@pytest.mark.parametrize("seq_num", ["", "abc", ",", "770-786", "12345"])
+def test_seq_num_the_old_app_ignored_sets_no_filter(
+    client: TestClient, seq_num: str
+) -> None:
+    # The old app highlighted nothing for these (a hyphenated range ran its
+    # digits together into a number over its limit). A filter made of one
+    # would hide every row.
+    assert (
+        _location(client, f"/summit/lsstcam/date/2025-04-22?seq_num={seq_num}")
+        == f"{TEST_PREFIX}/summit/lsstcam?date=2025-04-22"
     )
 
 
