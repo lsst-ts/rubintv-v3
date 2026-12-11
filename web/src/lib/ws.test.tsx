@@ -15,7 +15,7 @@ import {
   useLiveTopic,
 } from "./LiveContext";
 import { createQueryClient } from "./queryClient";
-import { SILENCE_LIMIT_MS, useWebSocket } from "./ws";
+import { SILENCE_LIMIT_MS, useWebSocket, type Subscription } from "./ws";
 
 // The tab's one live connection: it reports its state, reconnects with
 // backoff after a drop, replays its subscriptions on the new socket, and asks
@@ -29,6 +29,9 @@ const openNewest = () => act(() => liveSockets().at(-1)!.open());
 const drop = () => act(() => dropLiveSocket());
 const sentOn = (i: number) => liveSockets()[i].sent;
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+// A site-wide topic, as its page subscribes to it: no camera, and the empty
+// location the server's topic key has for it.
+const DETECTORS: Subscription = { topic: "detectors", location: "" };
 
 test("the status pill follows the connection through a drop and back", () => {
   render(
@@ -176,11 +179,15 @@ test("a reconnect replays each held topic once and asks for a refetch", () => {
   expect(onReconnect).not.toHaveBeenCalled(); // the first open isn't a reconnect
 
   // Two consumers of one topic, one of another.
-  const sub = { topic: "camera", location: "summit", camera: "lsstcam" };
+  const sub: Subscription = {
+    topic: "camera",
+    location: "summit",
+    camera: "lsstcam",
+  };
   act(() => {
     result.current.subscribe(sub);
     result.current.subscribe(sub);
-    result.current.subscribe({ topic: "detectors" });
+    result.current.subscribe(DETECTORS);
   });
 
   drop();
@@ -189,7 +196,7 @@ test("a reconnect replays each held topic once and asks for a refetch", () => {
   expect(onReconnect).toHaveBeenCalledTimes(1);
   expect(sentOn(1)).toEqual([
     { action: "subscribe", ...sub },
-    { action: "subscribe", topic: "detectors" },
+    { action: "subscribe", ...DETECTORS },
   ]);
 });
 
@@ -199,11 +206,15 @@ test("what is subscribed to while connecting is sent when the socket opens", () 
   // their subscriptions to the server. Without it a freshly loaded page
   // gets no live updates at all.
   const { result } = renderHook(() => useWebSocket());
-  const sub = { topic: "camera", location: "summit", camera: "lsstcam" };
+  const sub: Subscription = {
+    topic: "camera",
+    location: "summit",
+    camera: "lsstcam",
+  };
   let gone = () => {};
   act(() => {
     result.current.subscribe(sub);
-    gone = result.current.subscribe({ topic: "detectors" });
+    gone = result.current.subscribe(DETECTORS);
   });
   // One the view let go of again before the socket opened isn't sent.
   act(() => gone());
@@ -278,20 +289,20 @@ test("a view with no topic subscribes to nothing, and one outside the tab's conn
 test("a subscription is released once its last holder lets go", () => {
   const { result } = renderHook(() => useWebSocket());
   openNewest();
-  const sub = { topic: "detectors" };
+  const sub = DETECTORS;
   let a = () => {};
   let b = () => {};
   act(() => {
     a = result.current.subscribe(sub);
     b = result.current.subscribe(sub);
   });
-  expect(sentOn(0)).toEqual([{ action: "subscribe", topic: "detectors" }]);
+  expect(sentOn(0)).toEqual([{ action: "subscribe", ...DETECTORS }]);
 
   act(() => a());
   act(() => a()); // a second release by the same holder is a no-op
   expect(sentOn(0)).toHaveLength(1);
   act(() => b());
-  expect(sentOn(0).at(-1)).toEqual({ action: "unsubscribe", topic: "detectors" });
+  expect(sentOn(0).at(-1)).toEqual({ action: "unsubscribe", ...DETECTORS });
 });
 
 test("a non-JSON frame is skipped and later frames still arrive", () => {
@@ -383,7 +394,7 @@ test("unmounting closes the socket and cancels a pending retry", () => {
 test("a socket that opens after its tab unmounted closes itself", () => {
   const { result, unmount } = renderHook(() => useWebSocket());
   act(() => {
-    result.current.subscribe({ topic: "detectors" });
+    result.current.subscribe(DETECTORS);
   });
   const sock = liveSockets()[0];
   const sentBefore = sock.sent.length;

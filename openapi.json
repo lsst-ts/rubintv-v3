@@ -3200,6 +3200,137 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ServerMessage": {
+        "properties": {
+          "type": {
+            "enum": [
+              "channelData",
+              "metadata",
+              "perDay",
+              "nightReport",
+              "dayChange",
+              "detectorStatus",
+              "controlReadback",
+              "calendarUpdate",
+              "heartbeat",
+              "error"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Location"
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Camera"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Date"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Data"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "ServerMessage",
+        "type": "object"
+      },
+      "SubscribeRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "subscribe",
+              "unsubscribe"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "topic": {
+            "enum": [
+              "camera",
+              "nightReport",
+              "detectors",
+              "admin"
+            ],
+            "title": "Topic",
+            "type": "string"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Camera"
+          }
+        },
+        "required": [
+          "action",
+          "topic",
+          "location"
+        ],
+        "title": "SubscribeRequest",
+        "type": "object"
       }
     }
   }

@@ -10,7 +10,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { createQueryClient } from "../lib/queryClient";
 import { LiveProvider } from "../lib/LiveContext";
-import { applyLiveMessage } from "../lib/liveQuery";
+import { applyLiveMessage, type LiveMessage } from "../lib/liveQuery";
 import { Admin } from "./Admin";
 
 // Records POST bodies so we can assert what each control box sends.
@@ -558,7 +558,10 @@ describe("a configured Redis that isn't answering", () => {
   // startup showed nothing at all): the controls would fail, and the values
   // beside them are no longer being read.
   const NOW = Date.UTC(2026, 10, 24, 14, 5, 0);
-  const link = (redis: Record<string, unknown>, controls = {}) => ({
+  const link = (
+    redis: Record<string, unknown>,
+    controls = {},
+  ): LiveMessage => ({
     type: "controlReadback",
     data: { controls, redis },
   });

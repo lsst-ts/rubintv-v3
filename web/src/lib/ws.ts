@@ -2,27 +2,28 @@
 // independent SPA instance; this hook owns that tab's single socket, handles
 // reconnection, and lets views subscribe to topics driven by the route.
 //
-// The server protocol is typed (ws/protocol.py); here we model the message
-// shapes and the connection lifecycle: connect, retry with backoff (or at
-// once, when told the server is back), give up on a socket that has gone
-// silent, and surface status.
+// The server protocol is typed (ws/protocol.py) and the frame and message
+// types here are generated from it (see lib/types). This file is the
+// connection lifecycle: connect, retry with backoff (or at once, when told
+// the server is back), give up on a socket that has gone silent, and surface
+// status.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BASE } from "./basePath";
 import { debugLog } from "./debug";
+import type { ServerMessage, SubscribeRequest } from "./types";
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
 
-export interface Subscription {
-  topic: string;
-  location?: string;
-  camera?: string;
-}
+// What a view asks for: a subscribe frame without its action. `camera` may
+// be left out, as the server gives it a default (the site-wide topics have
+// none). The generator writes a field with a default as always present,
+// which holds for what the server sends and not for what it accepts.
+export type Subscription = Omit<SubscribeRequest, "action" | "camera"> &
+  Partial<Pick<SubscribeRequest, "camera">>;
 
-interface ServerMessage {
-  type: string;
-  [key: string]: unknown;
-}
+// A frame as this tab sends it.
+type Frame = Pick<SubscribeRequest, "action"> & Subscription;
 
 type MessageHandler = (msg: ServerMessage) => void;
 
@@ -81,7 +82,7 @@ export function useWebSocket(
   // The connect effect's "retry now", for retryNow below.
   const retryRef = useRef<() => void>(() => {});
 
-  const send = useCallback((data: unknown) => {
+  const send = useCallback((data: Frame) => {
     const sock = socketRef.current;
     if (sock && sock.readyState === WebSocket.OPEN) {
       debugLog("ws.send", data);

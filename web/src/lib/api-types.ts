@@ -1177,6 +1177,61 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** ServerMessage */
+        ServerMessage: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "channelData" | "metadata" | "perDay" | "nightReport" | "dayChange" | "detectorStatus" | "controlReadback" | "calendarUpdate" | "heartbeat" | "error";
+            /**
+             * Location
+             * @default null
+             */
+            location: string | null;
+            /**
+             * Camera
+             * @default null
+             */
+            camera: string | null;
+            /**
+             * Date
+             * @default null
+             */
+            date: string | null;
+            /**
+             * Data
+             * @default null
+             */
+            data: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+        };
+        /** SubscribeRequest */
+        SubscribeRequest: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "subscribe" | "unsubscribe";
+            /**
+             * Topic
+             * @enum {string}
+             */
+            topic: "camera" | "nightReport" | "detectors" | "admin";
+            /** Location */
+            location: string;
+            /**
+             * Camera
+             * @default null
+             */
+            camera: string | null;
+        };
     };
     responses: never;
     parameters: never;

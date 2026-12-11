@@ -21,8 +21,15 @@
 
 """Typed WebSocket protocol — client requests and server messages.
 
-Both directions are Pydantic models so the schema is shared with the
-frontend the same way REST types are (no stringly-typed messages).
+Both directions are Pydantic models, and the frontend's types for them are
+generated the way its REST types are. A WebSocket route has no place in an
+OpenAPI document, so the app adds these models to its ``components.schemas``
+(``json_schemas`` here, ``create_app`` for the adding). From there they reach
+``web/src/lib/api-types.ts`` with the rest, under the same two checks:
+``tests/test_openapi_contract.py`` and CI's regeneration of the types.
+
+Only the envelope is typed. What a message carries in ``data`` is a plain
+mapping here, so the frontend still names those shapes by hand.
 
 A *topic* is what a client subscribes to. It is identified by a
 ``(kind, location, camera?)`` tuple and rendered to a stable string key for
@@ -31,9 +38,10 @@ the subscription registry.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
+from pydantic.json_schema import models_json_schema
 
 TopicKind = Literal["camera", "nightReport", "detectors", "admin"]
 
@@ -74,3 +82,18 @@ class ServerMessage(BaseModel):
     date: str | None = None
     data: dict[str, object] | None = None
     message: str | None = None
+
+
+def json_schemas() -> dict[str, dict[str, Any]]:
+    """The protocol's models as OpenAPI component schemas, by name.
+
+    A request is described as the server validates it and a message as the
+    server serialises it, which is how FastAPI describes a route's body and
+    its response.
+    """
+    _, schema = models_json_schema(
+        [(SubscribeRequest, "validation"), (ServerMessage, "serialization")],
+        ref_template="#/components/schemas/{model}",
+    )
+    schemas: dict[str, dict[str, Any]] = schema["$defs"]
+    return schemas

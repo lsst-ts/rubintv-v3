@@ -3,7 +3,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { createQueryClient } from "../lib/queryClient";
 import { DISCONNECT_GRACE_MS, LiveProvider } from "../lib/LiveContext";
-import { applyLiveMessage } from "../lib/liveQuery";
+import { applyLiveMessage, type LiveMessage } from "../lib/liveQuery";
 import { loseLiveConnection, openLiveSockets } from "../test-setup";
 import { Detectors } from "./Detectors";
 
@@ -165,7 +165,7 @@ test("the page offers no way to restart workers, and no note about it", async ()
 });
 
 const SET1 = "Imaging Worker Set 1";
-const snapshot = (detectors: Record<string, unknown>) => ({
+const snapshot = (detectors: Record<string, unknown>): LiveMessage => ({
   type: "detectorStatus",
   data: { detectors },
 });
@@ -311,7 +311,10 @@ const fresh = (
   redis: Record<string, unknown> | undefined,
   detectors: Record<string, unknown> = {},
   ages: Record<string, number> = {},
-) => ({ type: "detectorStatus", data: { detectors, ages, redis } });
+): LiveMessage => ({
+  type: "detectorStatus",
+  data: { detectors, ages, redis },
+});
 
 function openPage() {
   stub();
