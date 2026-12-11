@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 508 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 510 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -414,8 +414,8 @@ Safe to skim.
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
-  `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`, and
-  the commit that noted the index kept to the event loop.
+  `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`,
+  `ff50460`, and the commit that noted the generated WebSocket types.
 
 ---
 
@@ -2057,6 +2057,35 @@ cache's closures.
   clears the cache dir without waiting for a write in hand (the rescan
   that follows writes the slices again)
 
+### 76. WebSocket types from the server's models
+The review's design assessment said the REST types are generated while
+the WebSocket protocol is typed by hand on both sides, despite the
+docstring in `ws/protocol.py`. This commit generates them. Review
+`json_schemas` in `ws/protocol.py` and `_describe_ws_protocol` in
+`app.py` first, then the two new schemas at the end of `openapi.json`,
+then `applyLiveMessage` in `web/src/lib/liveQuery.ts` and the
+`Subscription` type in `web/src/lib/ws.ts`.
+- `1a70288` Generate the WebSocket types from the protocol's models.
+  FastAPI leaves WebSocket routes out of the OpenAPI document, so the
+  app adds `SubscribeRequest` and `ServerMessage` to its component
+  schemas, with no path that uses them. They reach `api-types.ts` with
+  the REST types, under the two checks of group 72. The page's two
+  `ServerMessage` declarations (`type: string`) and its subscription
+  (`topic: string`) are gone. The switch in `applyLiveMessage` is
+  exhaustive: a type added in `protocol.py` stops the page from
+  compiling until it is handled there. Seen once the types were
+  strict: tests in `ws.test.tsx` subscribed to `detectors` with no
+  `location`, which the server refuses; they now send what the
+  Detectors page sends. An `error` message, which was dropped unseen,
+  goes to the debug log (`ws.error`). The generator writes a field
+  that has a default as always present, which is right for what the
+  server sends and wrong for what it accepts, so `Subscription` makes
+  `camera` optional by hand. Left as it was: what a message carries in
+  `data` is a plain mapping on the server, and the page still names
+  those shapes itself. The tests are the three after `NAMED` in
+  `web/src/lib/liveQuery.test.ts`; the last is a page meeting a type
+  from a newer server, which it ignores
+
 ---
 
 ## Notes for the reviewer
@@ -2072,4 +2101,5 @@ cache's closures.
   generated. Regen recipe: export `create_app().openapi()` with
   `RUBINTV_PATH_PREFIX=""`, pin `info.version` to `3.0.0`, then
   `npm run gen:api` in `web/`. A backend test and a CI step now fail
-  when either is out of step with the app (group 72).
+  when either is out of step with the app (group 72). The WebSocket
+  protocol's models are in the same document (group 76).
