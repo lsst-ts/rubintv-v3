@@ -206,9 +206,8 @@ def ws_receive_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
 def settings() -> Settings:
     """Settings pointed at the repo's sample config, no Redis, no cache.
 
-    The ``test`` site's ``admin_for`` is the ``["*"]`` wildcard, which is now
-    fail-closed by default; enable it here so admin-path tests exercise the
-    open-admin behaviour they mean to.
+    The ``test`` site's ``admin_for`` holds the ``"*"`` wildcard, so every
+    signed-in user is an admin in the tests that use this.
     """
     return Settings(
         site=TEST_SITE,
@@ -216,7 +215,6 @@ def settings() -> Settings:
         cache_dir=None,
         redis_url=None,
         poll_interval_seconds=0.05,
-        allow_admin_wildcard=True,
     )
 
 

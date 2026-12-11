@@ -67,10 +67,7 @@ from lsst.ts.rubintv.config.models import (
     RedisDetector,
     TimeSinceClock,
 )
-from lsst.ts.rubintv.logging import get_logger
 from pydantic import BaseModel, ValidationError
-
-log = get_logger(__name__)
 
 _M = TypeVar("_M", bound=BaseModel)
 
@@ -150,9 +147,7 @@ def _repeated(names: Iterable[str]) -> list[str]:
     return sorted(again)
 
 
-def load_models(
-    path: Path, *, site: str | None = None, allow_admin_wildcard: bool = False
-) -> Models:
+def load_models(path: Path, *, site: str | None = None) -> Models:
     """Parse and validate the config YAML at ``path`` into :class:`Models`.
 
     Args:
@@ -162,14 +157,9 @@ def load_models(
             to those exposed to this site. ``None`` means *no filtering*
             (every location in the YAML is loaded); for back-compat with
             configs that don't declare ``bucket_configurations`` this is
-            also a no-op.
-        allow_admin_wildcard: Whether the ``admin_for: ["*"]`` wildcard (any
-            authenticated user is admin) is permitted to take effect. When
-            False (the default) a resolved ``["*"]`` admin list is downgraded
-            to *no admins* and a warning is logged — so a pod that booted with
-            the wrong/defaulted site (``local`` maps to the real USDF
-            locations with ``admin_for: local: ["*"]``) fails closed instead of
-            granting admin to everyone.
+            also a no-op. The site's ``admin_for`` list, a ``"*"`` (any
+            authenticated user) included, becomes every loaded location's
+            ``admin_users`` as written.
 
     Raises:
         ConfigError: If the file is missing, malformed, or references a
@@ -207,13 +197,7 @@ def load_models(
     allowed = _site_locations(bucket_configurations, site)
     location_rows = _filter_location_rows(all_location_rows, allowed)
 
-    locations = _parse_locations(
-        location_rows,
-        cameras,
-        admin_for,
-        site,
-        allow_admin_wildcard=allow_admin_wildcard,
-    )
+    locations = _parse_locations(location_rows, cameras, admin_for, site)
 
     redis_detectors = _parse_redis_detectors(
         _rows(raw.get("redis_detectors"), "redis_detectors")
@@ -463,27 +447,9 @@ def _parse_locations(
     cameras: dict[str, Camera],
     admin_for: dict[str, list[str]],
     site: str | None,
-    *,
-    allow_admin_wildcard: bool = False,
 ) -> list[Location]:
     locations: list[Location] = []
     site_admins = admin_for.get(site, []) if site else []
-    # Fail closed on the "any authenticated user is admin" wildcard unless it
-    # was explicitly allowed: a pod that booted with the wrong/defaulted site
-    # (local -> real USDF locations, admin_for: ["*"]) must not silently grant
-    # admin to everyone. Strip only the wildcard entry — any explicitly named
-    # admins for the site are still honoured — and warn loudly.
-    if "*" in site_admins and not allow_admin_wildcard:
-        log.warning(
-            "config.admin_wildcard_disabled",
-            site=site,
-            detail=(
-                "admin_for contains '*' but RUBINTV_ALLOW_ADMIN_WILDCARD is "
-                "not set; the wildcard is ignored (named admins still apply). "
-                "Set the flag to enable open admin, or set the correct site."
-            ),
-        )
-        site_admins = [u for u in site_admins if u != "*"]
     for row in rows:
         body = _normalise_location(row)
         what = f"location {body.get('name')!r}"
@@ -508,9 +474,10 @@ def _parse_locations(
                     seen.add(name)
         body["cameras"] = resolved
 
-        # admin_users: the per-site list from admin_for, less the "*"
-        # wildcard unless it was allowed above. A "*" that is left means
-        # 'any authenticated user' to the admin gate.
+        # admin_users: the per-site list from admin_for, as written. A "*"
+        # means 'any authenticated user' to the admin gate; the site is
+        # always one the deployment named (Settings.site has no default),
+        # so an open site is open because its entry says so.
         body["admin_users"] = list(site_admins)
 
         locations.append(_validate(Location, body, what))

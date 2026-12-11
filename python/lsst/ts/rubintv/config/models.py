@@ -289,9 +289,8 @@ class Location(_Strict):
     """Resolved Camera objects (populated by the loader from camera_groups)."""
     admin_users: list[str] = Field(default_factory=list)
     """The site's admin usernames, copied by the loader from the
-    ``admin_for`` map. A ``*`` (any authenticated user, as the admin gate
-    reads it) is kept only when ``RUBINTV_ALLOW_ADMIN_WILDCARD`` is set;
-    otherwise the loader takes it out."""
+    ``admin_for`` map. A ``*`` means any authenticated user, as the admin
+    gate reads it."""
 
     def camera(self, name: str) -> Camera | None:
         """Return the named camera, or ``None`` if not at this location."""

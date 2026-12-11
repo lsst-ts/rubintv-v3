@@ -37,8 +37,9 @@ const config = (command: "build" | "serve") => ({
         //
         // In deployment Gafaelfawr injects the authenticated user; locally
         // there is no auth proxy, so inject one here or the admin gate 403s
-        // every write. The user is an admin only if the backend runs with
-        // RUBINTV_ALLOW_ADMIN_WILDCARD=true (local's admin_for is "*").
+        // every write. "localdev" is the admin the `local` site names in
+        // models_data.yaml's admin_for, so another RUBINTV_DEV_USER shows
+        // the app as a user who isn't one.
         headers: {
           "X-Auth-Request-User": process.env.RUBINTV_DEV_USER ?? "localdev",
         },

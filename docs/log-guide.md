@@ -76,11 +76,12 @@ Set `RUBINTV_JSON_LOGS=1` to get the cluster's format.
 `startup.complete`; readiness only flips at `poll.ready`, once every
 location's first current-day poll has ended, whether or not it reached its
 bucket. Read `logs --previous` for the last event before a crash.
-`config.admin_wildcard_disabled` and `logging.level.unknown` point at a
-misconfigured setting. `s3.client.error` for every location, and no
-`s3.pool.ready`, means no location's S3 client could be built (the AWS
-config holds none of their profiles, say): with nothing to serve, the app
-doesn't start.
+`logging.level.unknown` points at a misconfigured setting. A pod with no
+`RAPID_ANALYSIS_LOCATION` stops before its first event, with a traceback
+that ends in a validation error naming that variable. `s3.client.error`
+for every location, and no `s3.pool.ready`, means no location's S3 client
+could be built (the AWS config holds none of their profiles, say): with
+nothing to serve, the app doesn't start.
 
 **No new images appear, or the page says S3 is unreachable.**
 Each location is polled by loops of its own, and every `poll.` line says
@@ -192,7 +193,6 @@ Grouped by area. Where an event is logged at two levels, both are given.
 | `startup.complete` | info | Startup finished; the polls are running. |
 | `shutdown.begin` | info | The app is shutting down. |
 | `shutdown.complete` | info | Shutdown finished; the cache was written. |
-| `config.admin_wildcard_disabled` | warning | The site's `admin_for` contains `*` but `RUBINTV_ALLOW_ADMIN_WILDCARD` isn't set, so the wildcard is ignored. Usually a pod started with the wrong `RUBINTV_SITE`. |
 | `logging.level.unknown` | warning | `RUBINTV_LOG_LEVEL` isn't a level name; logging at `INFO` instead. |
 | `http.request` | info / debug | One HTTP request: `method`, `path`, `status`, `duration_ms` (to the response headers) and `bytes` (before compression, except for a whole metadata document from `/metadata/{date}/changes`, which is kept compressed), and who sent it: `client` (the peer: in the cluster, the ingress or an in-cluster caller), `forwarded_for` (the `X-Forwarded-For` header, `null` without one) and `user_agent`. The access log; uvicorn's own is switched off. `debug` for routine traffic that succeeded: the kubelet's probes (user agent `kube-probe/`) and `/api/health/status`, which each open camera page polls every 5 s. Anything else, and any response of 400 or above, is `info`. A request that ended in an error no handler caught is logged with `status` 500, `bytes` `null` and `error`, the exception's type; uvicorn's plain-text traceback follows it. |
 | `http.cross_site_refused` | warning | A request was refused (HTTP 403) because a browser sent it for a page on another origin: a post, or a WebSocket handshake (`kind` is `http` or `websocket`). `origin` is the page's origin, `path` what it asked for, `method` the HTTP method (`null` for a WebSocket) and `user` the logged-in user whose browser sent it. A stray one is another site's page at work in that user's browser; the app's own pages being refused, all with the app's address as `origin`, means a proxy is rewriting `Host`: see `RUBINTV_TRUSTED_ORIGINS` in the operator guide. |

@@ -43,12 +43,13 @@ cd web && npx playwright install chromium
 
 ## Run (agent path)
 
-Backend first (uvicorn's default port 8000 is what the vite proxy expects;
+Backend first (the site is required and has no default, so name `local`
+here or in `.env`; uvicorn's default port 8000 is what the vite proxy expects;
 point `RUBINTV_CACHE_DIR` at the repo `cache/` dir for a warm start, or at a
 scratch dir for a cold one):
 
 ```bash
-RUBINTV_CACHE_DIR=$PWD/cache uv run uvicorn lsst.ts.rubintv.main:app --reload \
+RAPID_ANALYSIS_LOCATION=local RUBINTV_CACHE_DIR=$PWD/cache uv run uvicorn lsst.ts.rubintv.main:app --reload \
   > /tmp/rubintv-backend.log 2>&1 & echo $! > /tmp/rubintv-backend.pid
 timeout 30 bash -c 'until curl -sf localhost:8000/rubintv/api/health/status >/dev/null; do sleep 1; done'
 ```
@@ -67,7 +68,7 @@ run a second stack without touching the existing one, give both halves spare
 ports — `RUBINTV_BACKEND_PORT` tells the vite proxy where the backend is:
 
 ```bash
-RUBINTV_CACHE_DIR=/tmp/rubintv-trial-cache uv run uvicorn lsst.ts.rubintv.main:app --port 8010 &
+RAPID_ANALYSIS_LOCATION=local RUBINTV_CACHE_DIR=/tmp/rubintv-trial-cache uv run uvicorn lsst.ts.rubintv.main:app --port 8010 &
 cd web && RUBINTV_BACKEND_PORT=8010 npm run dev -- --port 5175 --strictPort &
 ```
 
