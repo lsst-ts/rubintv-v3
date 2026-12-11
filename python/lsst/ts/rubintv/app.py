@@ -40,7 +40,7 @@ from lsst.ts.rubintv.api import admin, data, health, nightreport, proxy
 from lsst.ts.rubintv.config.loader import load_models
 from lsst.ts.rubintv.config.settings import Settings, get_settings
 from lsst.ts.rubintv.cross_site import CrossSiteMiddleware
-from lsst.ts.rubintv.data.cache import DiskCache
+from lsst.ts.rubintv.data.cache import DiskCache, SliceWriter
 from lsst.ts.rubintv.data.controls import ControlStore, DetectorStore, RedisLink
 from lsst.ts.rubintv.data.metadata import MetadataCache, MetadataUnavailable
 from lsst.ts.rubintv.data.nightreport import NightReportFetcher
@@ -182,45 +182,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Cache writes are blocking file I/O (json.dumps + write per slice). The
     # full-snapshot rewrite is thousands of files (~45MB / 5.5k slices on the
     # PVC); running it inline would stall the event loop — every HTTP request,
-    # WS send and the 1s poll cycle — for its whole multi-second duration. Each
-    # batch runs in one worker thread (one hop, not one per file) so the loop
-    # stays responsive.
-    def _write_snapshot(only: str | None) -> None:
-        for (location, camera), dates in store.snapshot().items():
-            if only is not None and location != only:
-                continue
-            for date, index in dates.items():
-                cache.write(location, camera, date, index)
+    # WS send and the 1s poll cycle — for its whole multi-second duration. So
+    # the files are written on worker threads, a batch of slices to a hop,
+    # and the loop does only the encoding: the threads must not read the
+    # index (see ``SliceWriter``).
+    slice_writer = SliceWriter(cache, store.date_index)
 
     async def write_cache(location: str | None = None) -> None:
         # One location's slices (after its own full sweep), or all of them.
         if not cache.enabled:
             return
-        await asyncio.to_thread(_write_snapshot, location)
-
-    def _write_touched(touched: set[tuple[str, str, str]]) -> None:
-        for location, camera, date in touched:
-            index = store.date_index(location, camera, date)
-            if index is not None:
-                cache.write(location, camera, date, index)
-
-    async def write_slices(touched: set[tuple[str, str, str]]) -> None:
-        # Persist just the slices a scan changed, so the disk cache fills in
-        # as history is discovered rather than only every 12h / at shutdown.
-        if not cache.enabled:
-            return
-        await asyncio.to_thread(_write_touched, touched)
-
-    def _delete_slices(pruned: set[tuple[str, str, str]]) -> None:
-        for location, camera, date in pruned:
-            cache.delete(location, camera, date)
-
-    async def delete_slices(pruned: set[tuple[str, str, str]]) -> None:
-        # Evict cache slices for dates the full sweep pruned as stale, so a
-        # vanished date doesn't reseed the calendar on the next warm start.
-        if not cache.enabled:
-            return
-        await asyncio.to_thread(_delete_slices, pruned)
+        await slice_writer.write(
+            [
+                (loc, camera, date)
+                for (loc, camera), dates in store.snapshot().items()
+                if location is None or loc == location
+                for date in dates
+            ]
+        )
 
     async def warm_metadata(location: str, camera: str) -> None:
         # Pre-fetch the most recent dates' metadata into the LRU after the
@@ -256,8 +235,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         recent_known_days=settings.recent_known_days,
         on_ready=lambda: setattr(state, "ready", True),
         cache_writer=write_cache,
-        cache_slice_writer=write_slices,
-        cache_slice_deleter=delete_slices,
+        # Just the slices a scan changed, so the disk cache fills in as
+        # history is discovered rather than only every 12h / at shutdown;
+        # and gone again for the dates a scan found deleted, so a vanished
+        # date doesn't reseed the calendar on the next warm start.
+        cache_slice_writer=slice_writer.write,
+        cache_slice_deleter=slice_writer.delete,
         metadata_warmer=warm_metadata,
     )
     # Expose the engine's scan-progress to the status endpoint: the global
