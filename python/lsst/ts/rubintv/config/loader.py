@@ -121,9 +121,11 @@ def _validate(model: type[_M], body: Any, what: str) -> _M:  # noqa: UP047
         return model.model_validate(body)
     except ValidationError as exc:
         problems = "; ".join(
-            ".".join(str(part) for part in err["loc"]) + ": " + err["msg"]
-            if err["loc"]
-            else err["msg"]
+            (
+                ".".join(str(part) for part in err["loc"]) + ": " + err["msg"]
+                if err["loc"]
+                else err["msg"]
+            )
             for err in exc.errors()
         )
         raise ConfigError(f"{what}: {problems}") from exc
