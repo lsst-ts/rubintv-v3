@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 506 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 508 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -414,8 +414,8 @@ Safe to skim.
   `96daca6`, `6247b85`, `0fd2112`, `2ba18cc`, `8e9e156`, `d56bf58`,
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
-  `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, and the commit
-  that noted the one definition of the live day.
+  `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`, and
+  the commit that noted the index kept to the event loop.
 
 ---
 
@@ -2021,6 +2021,41 @@ and follows. Then `useLiveDay`'s callers: `useShellNav.ts`,
   has ended live" in `DatePicker.test.tsx` and "the newest night isn't
   called live once the observing day has moved on" in
   `AllSky.test.tsx`
+
+### 75. The index kept to the event loop
+The review's design assessment said the store's `asyncio.Lock` never
+contends, while cache-writer threads read live index objects
+unprotected. Its report on the store ran both down, and this commit
+does what it proposed. Review `SliceWriter` in `data/cache.py` first,
+then the "Concurrency" paragraph that opens `data/store.py`, then
+`write_cache` in `app.py`, which is all that is left there of the
+cache's closures.
+- `d72b7ec` Encode a cache slice on the loop, and drop the store's
+  lock. Each cache write took a live `DateIndex` to a worker thread
+  and encoded it there. A channel added to that slice meanwhile raised
+  "dictionary changed size during iteration" (the review reproduced it
+  with the interpreter's switch interval turned down), which
+  `DiskCache.write` did not catch. `SliceWriter` encodes on the loop
+  (`encode_slice`), 16 slices to a thread hop, and `DiskCache.write`
+  takes an `EncodedSlice`, so mypy refuses an index there. A write
+  that fails for anything but a file error is logged
+  (`cache.write.error`) and costs only its own slice. Not in the
+  review: a copy can be out of date by the time it is written, so
+  `SliceWriter` has a lock of its own. One batch is written or deleted
+  at a time, and the next is not encoded until the last is on disk; a
+  live poll's write can wait on one batch of a full rewrite, which is
+  why a batch is 16. The store's lock for each camera is gone, since
+  nothing awaited while holding it; `reconcile` stays `async` for its
+  callers. The docstrings that said reads take copies now say the
+  store belongs to the loop and `date_index` gives the live object.
+  The tests are those after "SliceWriter" in `tests/test_cache.py`,
+  which hold a writer's thread at its first step:
+  `test_a_slice_is_encoded_before_a_thread_has_it` fails if the
+  encoding moves into the thread, and the two that end `in_hand` fail
+  without the lock. Left as they were: the 12-hourly rewrite of every
+  slice, which the review called redundant, and the admin flush, which
+  clears the cache dir without waiting for a write in hand (the rescan
+  that follows writes the slices again)
 
 ---
 
