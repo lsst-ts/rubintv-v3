@@ -7,31 +7,14 @@ import { applyLiveMessage } from "../lib/liveQuery";
 import { loseLiveConnection, openLiveSockets } from "../test-setup";
 import { Detectors } from "./Detectors";
 
-let posts: string[] = [];
+let fetched: string[] = [];
 
-// `admin` controls what /admin/status reports for is_admin — the Restart
-// controls are hidden unless the user is a site admin — and `user` the login
-// it echoes back (null: none reached the app).
-function stub({
-  admin = true,
-  user = "tester",
-}: { admin?: boolean; user?: string | null } = {}) {
-  posts = [];
+// The page has no requests of its own to make beyond the ones the shared
+// hooks send; every one is answered with an empty object and recorded.
+function stub() {
+  fetched = [];
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (init?.method === "POST") {
-      posts.push(url);
-      return Promise.resolve({
-        ok: true,
-        json: () => Promise.resolve({ ok: true, detail: "restarted" }),
-      });
-    }
-    if (url.includes("/admin/status")) {
-      return Promise.resolve({
-        ok: true,
-        json: () => Promise.resolve({ is_admin: admin, user }),
-      });
-    }
+    fetched.push(`${init?.method ?? "GET"} ${String(input)}`);
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
   }) as unknown as typeof fetch;
 }
@@ -168,54 +151,17 @@ test("a later full snapshot replaces the previous one (no stale sets linger)", a
   expect(screen.queryByText("queueA")).toBeNull();
 });
 
-test("restart requires a confirm click, then POSTs the set's restart", async () => {
+test("the page offers no way to restart workers, and no note about it", async () => {
+  // The restart buttons are hidden from everyone, admins included, so the
+  // page neither asks who the user is nor explains a missing control.
   stub();
-  const qc = createQueryClient();
-  renderDetectors(qc);
+  renderDetectors(createQueryClient());
   await screen.findByText("Imaging Worker Set 1");
-
-  // First Restart Workers button (Imaging Worker Set 1 -> sfmSet0). The buttons
-  // appear once /admin/status resolves is_admin=true, so wait for them.
-  const buttons = await screen.findAllByRole("button", { name: "Restart Workers" });
-  buttons[0].click(); // arms confirm
-  expect(posts.length).toBe(0);
-
-  const confirm = await screen.findAllByRole("button", { name: /Confirm restart/ });
-  confirm[0].click();
-  await waitFor(() => expect(posts.length).toBe(1));
-  expect(posts[0]).toContain("/api/detectors/sfmSet0/restart");
-});
-
-test("non-admins get no restart controls (server-gated action is hidden)", async () => {
-  stub({ admin: false, user: "bob" });
-  const qc = createQueryClient();
-  renderDetectors(qc);
-  // The page renders fully; only the admin-only Restart buttons are absent,
-  // and a note says why.
-  await screen.findByText("Imaging Worker Set 1");
-  expect(
-    (await screen.findByRole("note")).textContent,
-  ).toBe(
-    "Signed in as bob, who isn't an admin for this site, so the worker restart buttons are hidden.",
-  );
-  expect(screen.queryByRole("button", { name: "Restart Workers" })).toBeNull();
-});
-
-test("with no login, the note blames the deployment, not the admin list", async () => {
-  stub({ admin: false, user: null });
-  const qc = createQueryClient();
-  renderDetectors(qc);
-  expect((await screen.findByRole("note")).textContent).toMatch(
-    /^No login reached the app, so the worker restart buttons are hidden\./,
-  );
-});
-
-test("admins see no access note", async () => {
-  stub();
-  const qc = createQueryClient();
-  renderDetectors(qc);
-  await screen.findAllByRole("button", { name: "Restart Workers" });
+  await screen.findByText("Backlog Workers");
+  expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
   expect(screen.queryByRole("note")).toBeNull();
+  expect(fetched.filter((f) => f.includes("/admin/status"))).toEqual([]);
+  expect(fetched.filter((f) => f.startsWith("POST"))).toEqual([]);
 });
 
 const SET1 = "Imaging Worker Set 1";
@@ -248,27 +194,6 @@ test("a set reporting a worker count shows that many cells", async () => {
   await waitFor(() => expect(cells()).toHaveLength(10));
   expect(cells()[0]).toBe("status-busy");
   expect(new Set(cells().slice(1))).toEqual(new Set(["status-missing"]));
-});
-
-test("a refused restart says why", async () => {
-  stub();
-  const inner = globalThis.fetch;
-  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-    init?.method === "POST"
-      ? Promise.resolve({
-          ok: false,
-          status: 403,
-          json: () => Promise.resolve({ detail: "site admins only" }),
-        })
-      : inner(input, init)) as unknown as typeof fetch;
-  renderDetectors(createQueryClient());
-  (await screen.findAllByRole("button", { name: "Restart Workers" }))[0].click();
-  (await screen.findAllByRole("button", { name: /Confirm restart/ }))[0].click();
-  const msg = await screen.findByRole("status");
-  expect(msg.textContent).toBe(
-    `${SET1} restart failed — POST /detectors/sfmSet0/restart -> site admins only`,
-  );
-  expect(msg.className).toContain("err");
 });
 
 describe("the focal-plane canvas", () => {

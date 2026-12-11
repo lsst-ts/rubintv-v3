@@ -402,13 +402,15 @@ is logged.
 
 - Per-location control writes (`POST /api/locations/{loc}/admin/controls`)
   need the caller in that location's `admin_users`.
-- The Admin and Detectors pages' actions need a site admin (in any
-  location's list): `POST /api/admin/controls/set` (e.g. the AOS Pipeline
-  menu), `/api/admin/witness-detector`, `/api/admin/reset-head-node`,
-  `/api/admin/flush-historical`, `/api/admin/flush-redis` and
-  `/api/detectors/{set}/restart`. `GET /api/admin/status` reports
-  `is_admin` and the `user` so the frontend can disable or hide these
-  controls and say why; the endpoints are gated regardless.
+- The Admin page's actions need a site admin (in any location's list):
+  `POST /api/admin/controls/set` (e.g. the AOS Pipeline menu),
+  `/api/admin/witness-detector`, `/api/admin/reset-head-node`,
+  `/api/admin/flush-historical` and `/api/admin/flush-redis`. So does
+  `/api/detectors/{set}/restart`, which no page offers: the Cluster
+  Status page's "Restart Workers" buttons are hidden from everyone.
+  `GET /api/admin/status` reports `is_admin` and the `user` so the
+  frontend can disable these controls and say why; the endpoints are
+  gated regardless.
 
 A refused request logs `admin.denied` with the `user` and a `reason`:
 `no_user` means no login reached the app (look at the ingress),

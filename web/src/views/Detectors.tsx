@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../lib/api";
 import { hasAged, roughAge, useNow } from "../lib/lastPoll";
 import { queryKeys } from "../lib/liveQuery";
 import { useLive, useLiveTopic } from "../lib/LiveContext";
@@ -12,8 +11,6 @@ import {
   type RedisLink,
 } from "../lib/redisLink";
 import { usePageTitle } from "../lib/usePageTitle";
-import { AdminAccessNote } from "../components/AdminAccessNote";
-import { ConfirmButton } from "../components/ConfirmButton";
 import {
   createPlaceholders,
   getStatusClass,
@@ -76,10 +73,6 @@ export function Detectors() {
   // Site-wide subscription (empty location keys the detectors|| topic).
   useLiveTopic({ topic: "detectors", location: "" });
 
-  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(
-    null,
-  );
-
   // Live status pushed into the cache by applyLiveMessage; inert cache-only
   // queryFn so it never clobbers a value the WS just wrote.
   const statusKey = queryKeys.detectorStatus();
@@ -101,47 +94,15 @@ export function Detectors() {
   const redisLost = link !== undefined && link.configured && !link.connected;
   const frozen = hasAny && (disconnected || redisLost);
 
-  // Whether to offer the (site-admin gated) restart controls. The endpoint is
-  // server-gated regardless; this just hides buttons a non-admin can't use.
-  const { data: adminStatus } = useQuery({
-    queryKey: ["adminStatus"],
-    queryFn: api.adminStatus,
-  });
-  const admin = adminStatus?.is_admin ?? false;
-
-  const restart = async (name: string, title: string) => {
-    try {
-      const res = await api.restartWorkers(name);
-      setFeedback({ ok: res.ok, text: `${title}: ${res.detail || "restarted"}` });
-    } catch (err) {
-      const msg = err instanceof ApiError ? err.message : String(err);
-      setFeedback({ ok: false, text: `${title} restart failed — ${msg}` });
-    }
-  };
-
   return (
     <section className={"cluster-status" + (frozen ? " is-frozen" : "")}>
       <h1>Cluster Status</h1>
-      {adminStatus && !admin && (
-        <AdminAccessNote
-          user={adminStatus.user ?? null}
-          consequence="the worker restart buttons are hidden"
-        />
-      )}
       <Freshness
         link={link}
         hasAny={hasAny}
         disconnected={disconnected}
         written={written}
       />
-      {feedback && (
-        <p
-          role="status"
-          className={feedback.ok ? "admin-feedback ok" : "admin-feedback err"}
-        >
-          {feedback.text}
-        </p>
-      )}
 
       <Legend />
 
@@ -152,8 +113,6 @@ export function Detectors() {
           map={detectorMap as DetectorMap}
           payload={sets.sfmSet0}
           size="large"
-          onRestart={restart}
-          admin={admin}
         />
         <CanvasSection
           name="sfmSet1"
@@ -161,16 +120,12 @@ export function Detectors() {
           map={detectorMap as DetectorMap}
           payload={sets.sfmSet1}
           size="large"
-          onRestart={restart}
-          admin={admin}
         />
         <CellsSection
           name="sfmStep1b"
           title="SFM Step 1b"
           payload={sets.sfmStep1b}
           fallbackCount={8}
-          onRestart={restart}
-          admin={admin}
         />
       </div>
 
@@ -181,8 +136,6 @@ export function Detectors() {
           map={cwfsMap as DetectorMap}
           payload={sets.aosSet0}
           size="small"
-          onRestart={restart}
-          admin={admin}
         />
         <CanvasSection
           name="aosSet1"
@@ -190,8 +143,6 @@ export function Detectors() {
           map={cwfsMap as DetectorMap}
           payload={sets.aosSet1}
           size="small"
-          onRestart={restart}
-          admin={admin}
         />
         <CanvasSection
           name="aosSet2"
@@ -199,8 +150,6 @@ export function Detectors() {
           map={cwfsMap as DetectorMap}
           payload={sets.aosSet2}
           size="small"
-          onRestart={restart}
-          admin={admin}
         />
         <CanvasSection
           name="aosSet3"
@@ -208,16 +157,12 @@ export function Detectors() {
           map={cwfsMap as DetectorMap}
           payload={sets.aosSet3}
           size="small"
-          onRestart={restart}
-          admin={admin}
         />
         <CellsSection
           name="aosStep1b"
           title="AOS Step 1b"
           payload={sets.aosStep1b}
           fallbackCount={8}
-          onRestart={restart}
-          admin={admin}
         />
       </div>
 
@@ -228,7 +173,6 @@ export function Detectors() {
             <SetAge name="spareWorkers" />
           </div>
           <Cells payload={sets.spareWorkers} fallbackCount={4} prefix="spareworkers" />
-          <RestartButton name="spareWorkers" title="Backlog Workers" onRestart={restart} admin={admin} />
         </div>
         <OtherQueues payload={sets.otherQueues} />
       </div>
@@ -367,8 +311,6 @@ interface SectionProps {
   name: string;
   title: string;
   payload: SetPayload | undefined;
-  onRestart: (name: string, title: string) => void | Promise<void>;
-  admin: boolean;
 }
 
 function CanvasSection({
@@ -377,8 +319,6 @@ function CanvasSection({
   map,
   payload,
   size,
-  onRestart,
-  admin,
 }: SectionProps & { map: DetectorMap; size: "large" | "small" }) {
   return (
     <div className={`detector-section detector-section-${size}`}>
@@ -387,7 +327,6 @@ function CanvasSection({
         <SetAge name={name} />
       </div>
       <DetectorCanvas map={map} workers={workersOf(payload)} />
-      <RestartButton name={name} title={title} onRestart={onRestart} admin={admin} />
     </div>
   );
 }
@@ -397,8 +336,6 @@ function CellsSection({
   title,
   payload,
   fallbackCount,
-  onRestart,
-  admin,
 }: SectionProps & { fallbackCount: number }) {
   return (
     <div className="step1b-section">
@@ -409,7 +346,6 @@ function CellsSection({
       <div className="step1b-canvas">
         <Cells payload={payload} fallbackCount={fallbackCount} prefix="step1b" />
       </div>
-      <RestartButton name={name} title={title} onRestart={onRestart} admin={admin} />
     </div>
   );
 }
@@ -443,30 +379,6 @@ function Cell({ status }: { status: WorkerStatus }) {
         <div className="detector-cell-content queue-length">{status.queue_length}</div>
       )}
     </div>
-  );
-}
-
-function RestartButton({
-  name,
-  title,
-  onRestart,
-  admin,
-}: {
-  name: string;
-  title: string;
-  onRestart: (name: string, title: string) => void | Promise<void>;
-  admin: boolean;
-}) {
-  // The restart endpoint is site-admin gated server-side; hide the control from
-  // non-admins so they aren't offered an action that would only 403.
-  if (!admin) return null;
-  return (
-    <ConfirmButton
-      label="Restart Workers"
-      confirmLabel="Confirm restart"
-      danger
-      onConfirm={() => onRestart(name, title)}
-    />
   );
 }
 
