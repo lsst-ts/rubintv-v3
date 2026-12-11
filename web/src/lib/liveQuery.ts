@@ -5,17 +5,16 @@
 // based is simplest and correct: the REST endpoint is the formatter.
 
 import type { QueryClient } from "@tanstack/react-query";
+import { debugLog } from "./debug";
 import { metadataKey, metadataRewritten } from "./metadata";
 import { redisLinkFrom, redisLinkKey, writtenTimes } from "./redisLink";
-import type { RedisStatus } from "./types";
+import type { RedisStatus, ServerMessage } from "./types";
 
-export interface ServerMessage {
-  type: string;
-  location?: string;
-  camera?: string;
-  date?: string;
-  data?: Record<string, unknown>;
-}
+// A message as it is read here. The server writes every field, null when it
+// has nothing to say; nothing below counts on one being there, so only the
+// type is required.
+export type LiveMessage = Pick<ServerMessage, "type"> &
+  Partial<Omit<ServerMessage, "type">>;
 
 // Query key builders shared with the views.
 export const queryKeys = {
@@ -45,13 +44,13 @@ export const queryKeys = {
 
 // Both site-wide messages say whether Redis is being read. One without the
 // report (an older server) leaves what the page holds alone.
-function applyRedisLink(qc: QueryClient, msg: ServerMessage, now: number) {
+function applyRedisLink(qc: QueryClient, msg: LiveMessage, now: number) {
   const link = redisLinkFrom(msg.data?.redis as RedisStatus | undefined, now);
   if (link) qc.setQueryData(queryKeys.redisLink(), link);
 }
 
 /** Apply a live message by invalidating the affected cached queries. */
-export function applyLiveMessage(qc: QueryClient, msg: ServerMessage): void {
+export function applyLiveMessage(qc: QueryClient, msg: LiveMessage): void {
   const { type, location, camera, date } = msg;
 
   // Site-wide topics (detectors, admin) carry no location/camera; their
@@ -76,6 +75,15 @@ export function applyLiveMessage(qc: QueryClient, msg: ServerMessage): void {
       (msg.data?.controls as unknown) ?? {},
     );
     applyRedisLink(qc, msg, Date.now());
+    return;
+  }
+
+  // Neither of these is about a camera's data. A heartbeat only shows the
+  // socket is alive, and the socket drops it before it gets here (lib/ws).
+  // An error is the server refusing a frame this tab sent.
+  if (type === "heartbeat") return;
+  if (type === "error") {
+    debugLog("ws.error", msg.message);
     return;
   }
 
@@ -129,5 +137,14 @@ export function applyLiveMessage(qc: QueryClient, msg: ServerMessage): void {
         });
       }
       break;
+    default: {
+      // Every type the server can send has been dealt with above. The types
+      // are generated from ws/protocol.py, so one added there stops this
+      // from compiling until it is handled here. A page built before the
+      // server it talks to can still be sent one it has never heard of, and
+      // ignores it.
+      const unhandled: never = type;
+      debugLog("ws.message.unknown", unhandled);
+    }
   }
 }

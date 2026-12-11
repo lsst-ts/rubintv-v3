@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWebSocket, type ConnectionStatus, type Subscription } from "./ws";
-import { applyLiveMessage, type ServerMessage } from "./liveQuery";
+import { applyLiveMessage } from "./liveQuery";
 
 interface LiveValue {
   subscribe: (sub: Subscription) => () => void;
@@ -87,7 +87,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(
-    () => onMessage((raw) => applyLiveMessage(qc, raw as ServerMessage)),
+    () => onMessage((msg) => applyLiveMessage(qc, msg)),
     [onMessage, qc],
   );
 

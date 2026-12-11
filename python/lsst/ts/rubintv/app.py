@@ -33,6 +33,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from importlib.resources import as_file, files
 from pathlib import Path
+from typing import Any
 
 import lsst.ts.rubintv.api.guide as guide_api
 from fastapi import FastAPI, Request, WebSocket, status
@@ -70,6 +71,7 @@ from lsst.ts.rubintv.s3.client import S3ClientPool, S3Unavailable
 from lsst.ts.rubintv.spa import mount_spa
 from lsst.ts.rubintv.state import AppState
 from lsst.ts.rubintv.subapps import mount_subapps
+from lsst.ts.rubintv.ws import protocol
 from lsst.ts.rubintv.ws.ddv import DdvBridge
 from lsst.ts.rubintv.ws.handler import WsService
 
@@ -363,6 +365,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.info("shutdown.complete")
 
 
+def _describe_ws_protocol(app: FastAPI) -> None:
+    """Add the WebSocket protocol's models to the app's OpenAPI document.
+
+    FastAPI describes HTTP routes only, so nothing about ``/ws`` would reach
+    the document, nor the frontend types generated from it. The models go in
+    as component schemas with no path that uses them.
+    """
+    rest_openapi = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        # FastAPI builds the document on the first call and keeps it, so
+        # the schemas are added that once.
+        described = app.openapi_schema is not None
+        spec = rest_openapi()
+        if not described:
+            spec.setdefault("components", {}).setdefault("schemas", {}).update(
+                protocol.json_schemas()
+            )
+        return spec
+
+    app.openapi = openapi  # type: ignore[method-assign]
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the FastAPI app.
 
@@ -417,6 +442,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def ws_endpoint(socket: WebSocket) -> None:
         state: AppState = app.state.app_state
         await state.ws.handle(socket)
+
+    _describe_ws_protocol(app)
 
     # DDV job relay. The client path matches the address baked into the DDV
     # build (DDV_CLIENT_WS_ADDRESS, default rubintv/ws/ddv, plus /client).

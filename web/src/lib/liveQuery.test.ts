@@ -1,5 +1,8 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { applyLiveMessage, queryKeys } from "./liveQuery";
+import { debugLog } from "./debug";
+import { applyLiveMessage, queryKeys, type LiveMessage } from "./liveQuery";
+
+vi.mock("./debug", () => ({ debugLog: vi.fn() }));
 
 function spyInvalidate(qc: QueryClient) {
   const calls: unknown[][] = [];
@@ -88,7 +91,11 @@ test("calendarUpdate refreshes the calendar and the date it names", () => {
   // of its payload clears it.
   const qc = new QueryClient();
   const calls = spyInvalidate(qc);
-  const msg = { type: "calendarUpdate", location: "local", camera: "lsstcam" };
+  const msg: LiveMessage = {
+    type: "calendarUpdate",
+    location: "local",
+    camera: "lsstcam",
+  };
   applyLiveMessage(qc, { ...msg, date: "2026-04-10" });
   expect(
     calls.map((c) => JSON.stringify((c[0] as { queryKey: unknown }).queryKey)),
@@ -133,13 +140,47 @@ test("messages without location/camera are ignored", () => {
   expect(calls).toHaveLength(0);
 });
 
+// The three below name a camera and a date, so that it is the type alone
+// that leaves the page's data as it was.
+const NAMED = { location: "local", camera: "lsstcam", date: "2026-04-10" };
+
+test("a frame the server refused goes to the debug log, and nowhere else", () => {
+  const qc = new QueryClient();
+  const calls = spyInvalidate(qc);
+  applyLiveMessage(qc, { type: "error", ...NAMED, message: "no such topic" });
+  expect(debugLog).toHaveBeenCalledWith("ws.error", "no such topic");
+  expect(calls).toEqual([]);
+});
+
+test("a heartbeat refreshes nothing", () => {
+  const qc = new QueryClient();
+  const calls = spyInvalidate(qc);
+  applyLiveMessage(qc, { type: "heartbeat", ...NAMED });
+  expect(calls).toEqual([]);
+});
+
+test("a type this page has never heard of is ignored", () => {
+  // The types are generated from the server's, so this can't be written
+  // without a cast. It can still arrive: a tab left open across a deploy
+  // is an older page talking to a newer server.
+  const qc = new QueryClient();
+  const calls = spyInvalidate(qc);
+  const type = "addedSinceThisBuild" as LiveMessage["type"];
+  expect(() => applyLiveMessage(qc, { type, ...NAMED })).not.toThrow();
+  expect(calls).toEqual([]);
+});
+
 const keysOf = (calls: unknown[][]) =>
   calls.map((c) => JSON.stringify((c[0] as { queryKey: unknown }).queryKey));
 
 test("nightReport refreshes that night's summary; without a date, nothing", () => {
   const qc = new QueryClient();
   const calls = spyInvalidate(qc);
-  const msg = { type: "nightReport", location: "local", camera: "lsstcam" };
+  const msg: LiveMessage = {
+    type: "nightReport",
+    location: "local",
+    camera: "lsstcam",
+  };
   applyLiveMessage(qc, msg);
   expect(calls).toEqual([]);
   applyLiveMessage(qc, { ...msg, date: "2026-04-10" });

@@ -31,6 +31,12 @@ export type CacheUsageResponse = Schemas["CacheUsageResponse"];
 export type CacheEntry = Schemas["CacheEntry"];
 export type CacheProblem = Schemas["CacheProblem"];
 
+// The WebSocket protocol (ws/protocol.py). The server adds its models to the
+// OpenAPI document, so these are generated like the REST types above: what
+// this tab sends, and what the server sends it.
+export type SubscribeRequest = Schemas["SubscribeRequest"];
+export type ServerMessage = Schemas["ServerMessage"];
+
 // A metadata payload is seq_num (string) -> { column -> value }.
 export type Metadata = Record<string, Record<string, unknown>>;
 // What changed in a date's metadata since a version the page holds, or the
