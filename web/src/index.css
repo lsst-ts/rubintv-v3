@@ -3221,31 +3221,6 @@ a.seq-arrow:hover { background: var(--line-soft); }
   overflow: auto;
 }
 
-/* Per-section Restart Workers button uses the danger ConfirmButton styling.
-   Size the whole confirm-group's buttons (not just the .danger Confirm) so
-   Confirm and Cancel share one font — otherwise only Confirm got the 0.8rem
-   shrink and Cancel rendered a step taller. */
-.detector-section .danger,
-.step1b-section .danger,
-.spareworkers-section .danger,
-.detector-section .confirm-group button,
-.step1b-section .confirm-group button,
-.spareworkers-section .confirm-group button {
-  font-size: 0.8rem;
-}
-/* The 0.6rem gap that lifts the control off the grid goes on the OUTER element
-   only — the standalone armed-able button, or the confirm-group. Putting it on
-   the Confirm button inside the group would give it a top margin Cancel lacks,
-   which (under align-items: stretch) stretched Cancel a step taller. So zero
-   any margin on the grouped buttons and space the group as a whole. */
-.detector-section > .danger,
-.step1b-section > .danger,
-.spareworkers-section > .danger,
-.detector-section .confirm-group,
-.step1b-section .confirm-group,
-.spareworkers-section .confirm-group {
-  margin-top: 0.6rem;
-}
 .confirm-group button { margin-top: 0; }
 .other-queues { max-width: 30rem; }
 .other-queues-section { flex: 1 1 18rem; }
