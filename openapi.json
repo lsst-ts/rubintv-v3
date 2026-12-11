@@ -1668,6 +1668,11 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "readback_prefix": {
+            "type": "string",
+            "title": "Readback Prefix",
+            "default": ""
           }
         },
         "type": "object",

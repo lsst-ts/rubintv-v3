@@ -664,8 +664,11 @@ redis_detectors:
     name: test_stream
 
 admin_redis_menus:
+  # The head node acknowledges an AOS pipeline by its full name: it puts
+  # readback_prefix before the value sent and writes that as the readback.
   - title: "AOS Pipeline"
     key: RUBINTV_CONTROL_AOS_PIPELINE
+    readback_prefix: AOS_
     items:
       - DANISH
       - UNPAIRED_DANISH
@@ -679,6 +682,7 @@ admin_redis_menus:
 
   - title: "AOS FAM Pipeline"
     key: RUBINTV_CONTROL_AOS_FAM_PIPELINE
+    readback_prefix: AOS_FAM_
     items:
       - DANISH
       - TIE

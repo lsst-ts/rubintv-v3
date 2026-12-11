@@ -184,8 +184,13 @@ def test_admin_wildcard_only_site_becomes_no_admins_when_disabled() -> None:
 def test_redis_detectors_and_admin_menus_parsed() -> None:
     models = load_models(CONFIG_PATH, site="test")
     assert any(d.name == "sfmSet0" for d in models.redis_detectors)
-    menus = {m.title for m in models.admin_redis_menus}
+    menus = {m.title: m for m in models.admin_redis_menus}
     assert "AOS Pipeline" in menus
+    # The head node acknowledges an AOS pipeline by its full name, and the
+    # FAM menu's DANISH is a different pipeline from the other's.
+    assert menus["AOS Pipeline"].readback_prefix == "AOS_"
+    assert menus["AOS FAM Pipeline"].readback_prefix == "AOS_FAM_"
+    assert menus["Selection strategy"].readback_prefix == ""
 
 
 def test_every_copy_row_template_fills_to_valid_python() -> None:

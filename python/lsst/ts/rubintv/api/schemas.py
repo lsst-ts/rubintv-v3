@@ -253,6 +253,9 @@ class AdminMenuOut(BaseModel):
     title: str
     key: str
     items: list[AdminMenuItemOut]
+    readback_prefix: str = ""
+    """What the analysis side puts before a sent value in its readback
+    ("AOS_" makes DANISH read back as AOS_DANISH); "" if nothing."""
 
 
 class AdminMenusOut(BaseModel):

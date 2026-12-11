@@ -179,6 +179,7 @@ def get_admin_menus(
                 title=menu.title,
                 key=menu.key,
                 items=[AdminMenuItemOut(label=item.label) for item in menu.items],
+                readback_prefix=menu.readback_prefix,
             )
             for menu in state.models.admin_redis_menus
         ]
