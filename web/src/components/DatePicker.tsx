@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useDismiss } from "../lib/useDismiss";
-import { currentDayObs } from "../lib/queryClient";
+import { useLiveDay } from "../lib/liveDay";
 import { CalendarIcon, FilmIcon } from "./Icons";
 
 // Date picker with two views that share one popover:
@@ -59,29 +59,6 @@ function viewFor(k: string, today: string): ViewMonth {
   const v = viewFromKey(k);
   const t = viewFromKey(today);
   return v.y * 12 + v.m >= t.y * 12 + t.m ? shiftMonth(v, -1) : v;
-}
-
-// "Today" for the picker is the current *observing day* (day_obs, noon-UTC
-// rollover) — the calendar cells are day_obs dates, so comparing against a
-// plain calendar-UTC date would mismatch. Returned as a YYYY-MM-DD key to match
-// the cells' `key(...)` format.
-function todayKey(): string {
-  return currentDayObs();
-}
-
-// Re-read the current day_obs on an interval so an always-on display (open
-// across the noon-UTC rollover) doesn't keep yesterday frozen as "today",
-// which would render the new observing day disabled/future and unselectable.
-function useCurrentDayObsKey(): string {
-  const [today, setToday] = useState(todayKey);
-  useEffect(() => {
-    const id = setInterval(() => {
-      const next = todayKey();
-      setToday((prev) => (prev === next ? prev : next));
-    }, 60_000);
-    return () => clearInterval(id);
-  }, []);
-  return today;
 }
 
 // ── Two-month view ──────────────────────────────────────────────────────────
@@ -415,13 +392,9 @@ interface Props {
   // in the heading, so they can be found without the channel's own picker.
   perDay?: Record<string, string[]>;
   value: string;
-  // Whether `value` is the current observing day (computed by the caller via
-  // currentDayObs, the UTC−12 rule). Tints the trigger chip so a date that
-  // isn't tonight reads as historical at a glance.
-  isCurrentDayObs?: boolean;
-  // Whether the tab's live connection is up. The current day only reads as
-  // live while it is: with the connection down nothing is updating, whatever
-  // the date.
+  // Whether the tab's live connection is up. The live day's chip only reads
+  // as live while it is: with the connection down nothing is updating,
+  // whatever the date.
   connected?: boolean;
   onChange: (date: string) => void;
 }
@@ -434,13 +407,20 @@ export function DatePicker({
   title,
   perDay = NO_PER_DAY,
   value,
-  isCurrentDayObs = false,
   connected = true,
   onChange,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>(readMode);
-  const [view, setView] = useState<ViewMonth>(() => viewFor(value, todayKey()));
+  // "Today" for the picker is the live day (the current observing day, noon
+  // UTC rollover): the calendar cells are day_obs dates, and its YYYY-MM-DD
+  // form is the cells' `key(...)`. The hook follows the rollover, so a display
+  // left open across noon UTC doesn't keep the new day disabled as the future.
+  const today = useLiveDay();
+  // Tints the trigger chip, so a date that isn't tonight reads as historical
+  // at a glance.
+  const isLiveDay = value === today;
+  const [view, setView] = useState<ViewMonth>(() => viewFor(value, today));
   const rootRef = useRef<HTMLSpanElement | null>(null);
   useDismiss(open, rootRef, () => setOpen(false));
 
@@ -460,7 +440,6 @@ export function DatePicker({
     return [...ys].sort((a, b) => b - a);
   }, [dates]);
 
-  const today = useCurrentDayObsKey();
   const latest = dates[0] ?? "";
 
   // The heading's key for the per-night mark: the one channel's title, or a
@@ -506,12 +485,12 @@ export function DatePicker({
   const triggerTitle = !value
     ? undefined
     : movies
-      ? isCurrentDayObs
+      ? isLiveDay
         ? connected
           ? "Movie for the current observing night."
           : "Movie for the current observing night. This tab has lost its connection to the server, so a newer one won't appear until it reconnects."
         : "Movie for a past night, not the current observing night."
-      : isCurrentDayObs
+      : isLiveDay
         ? connected
           ? "Current observing day — this table updates live as new exposures arrive."
           : "Current observing day, but this tab has lost its connection to the server, so the table is not updating until it reconnects."
@@ -524,7 +503,7 @@ export function DatePicker({
         className={
           "date-trigger" +
           (value
-            ? isCurrentDayObs
+            ? isLiveDay
               ? connected
                 ? " is-live-day"
                 : " is-stalled-day"

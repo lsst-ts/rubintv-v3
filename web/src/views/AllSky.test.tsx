@@ -8,8 +8,18 @@ import { AllSky } from "./AllSky";
 
 // The All Sky panel on its own: which file each tile asks for (per-seq
 // extension exceptions, else the channel default, else png/mp4), the empty
-// state, defaulting to the newest night, and the date picker keeping the
-// URL's other parameters. Live/historical modes are covered in routes.test.
+// state, defaulting to the newest night, when that night is called live, and
+// the date picker keeping the URL's other parameters. Live/historical modes
+// are covered in routes.test.
+
+// The stub's newest night is 2026-04-10. Put the clock in the observing night
+// of `day` (20:00 UTC on it), which makes that day the live day. Only Date is
+// faked; timers run as usual.
+function tonightIs(day: string) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(`${day}T20:00:00Z`));
+}
+afterEach(() => vi.useRealTimers());
 
 function stub(
   channels: Record<string, number[]>,
@@ -69,14 +79,38 @@ function renderAt(path: string) {
 }
 
 test("without a date it opens the newest night, live", async () => {
+  tonightIs("2026-04-10");
   stub({ stills: [1, 3], movies: [2] });
   renderAt("/local/allsky");
   expect(await screen.findByText("live")).toBeDefined();
   expect(await screen.findByRole("img", { name: /Current Image 3/ })).toBeDefined();
 });
 
+test("the newest night isn't called live once the observing day has moved on", async () => {
+  // The night after, before its first frame: 2026-04-10 is still the newest
+  // night, and still shown as the night in progress (its final movie may not
+  // be made yet), but it is not the live day and the view doesn't say it is.
+  tonightIs("2026-04-11");
+  stub({ stills: [1, 3], movies: [2] });
+  renderAt("/local/allsky");
+  expect(await screen.findByText("latest · 2026-04-10")).toBeDefined();
+  expect(screen.queryByText("live")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /2026-04-10/ }).className,
+  ).toContain("is-past-day");
+  expect(await screen.findByRole("img", { name: /Current Image 3/ })).toBeDefined();
+  await waitFor(() =>
+    expect(document.querySelector("video")?.getAttribute("src")).toContain(
+      "/movies/2026-04-10/000002/image.mp4",
+    ),
+  );
+});
+
 test("the newest night stops reading as live while the tab is disconnected", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers({
+    shouldAdvanceTime: true,
+    now: new Date("2026-04-10T20:00:00Z"),
+  });
   try {
     stub({ stills: [1], movies: [2] });
     renderAt("/local/allsky");

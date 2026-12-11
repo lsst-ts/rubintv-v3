@@ -375,12 +375,14 @@ export function CameraTable() {
     return sortSeqNums(filtered, metadata, sort);
   }, [allSeqNums, filters, metadata, sort]);
 
-  // Header clocks: the time-since clock shows only on the current (live) date,
-  // for cameras that have one configured, computed from the newest exposure's
-  // "Date begin" timestamp.
-  const isCurrentDate = date !== "" && date === calendar?.dates[0];
+  // Header clocks: the time-since clock shows only on the newest date with
+  // data, for cameras that have one configured, computed from the newest
+  // exposure's "Date begin" timestamp. Newest, not live (see lib/liveDay): the
+  // time since the last image is as true, and as wanted, in the hours after
+  // noon UTC when the newest date is still the night before.
+  const isNewestDate = date !== "" && date === calendar?.dates[0];
   const sinceLabel =
-    isCurrentDate && cameraInfo?.time_since_clock
+    isNewestDate && cameraInfo?.time_since_clock
       ? cameraInfo.time_since_clock.label
       : null;
   const lastImageTime = useMemo(() => {

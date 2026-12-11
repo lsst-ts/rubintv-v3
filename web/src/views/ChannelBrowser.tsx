@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigationType, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { queryKeys } from "../lib/liveQuery";
-import { STALE, staleTimeForDate, currentDayObs } from "../lib/queryClient";
+import { STALE, staleTimeForDate } from "../lib/queryClient";
+import { useLiveDay } from "../lib/liveDay";
 import { useLive, useLiveTopic } from "../lib/LiveContext";
 import { usePageTitle } from "../lib/usePageTitle";
 import { noteCameraTabShown } from "../lib/cameraTabPref";
@@ -228,6 +229,11 @@ export function ChannelBrowser() {
   // first fetch while the table (which does subscribe) kept updating.
   useLiveTopic({ topic: "camera", location, camera });
   const { disconnected } = useLive();
+  // Whether the day these cards are drawn from is the live day. The cards
+  // always show the newest day with data (calendar.dates[0]); if that isn't
+  // the live day, the grid is an older night, not "now".
+  const liveDay = useLiveDay();
+  const isLiveDay = date === liveDay;
 
   const { data: payload } = useQuery({
     queryKey: queryKeys.datePayload(location, camera, date),
@@ -247,11 +253,6 @@ export function ChannelBrowser() {
   if (isError) return <p role="alert">Could not load channels.</p>;
   if (channels.length === 0)
     return <p className="skeleton">This camera has no channels.</p>;
-
-  // Whether the day these cards are drawn from is the live observing day.
-  // The cards always show the newest day with data (calendar.dates[0]); if
-  // that isn't the current day_obs, the grid is an older night, not "now".
-  const isCurrentDayObs = date !== "" && date === currentDayObs();
 
   // The night's frontier: the highest latest-seq any live card has reached.
   // Per-day cards carry no comparable seq, so they're excluded from both the
@@ -321,7 +322,7 @@ export function ChannelBrowser() {
       {date !== "" && (
         <div
           className={`chc-dayobs${
-            !isCurrentDayObs
+            !isLiveDay
               ? " chc-dayobs--past"
               : disconnected
                 ? " chc-dayobs--stalled"
@@ -329,7 +330,7 @@ export function ChannelBrowser() {
           }`}
         >
           <span className="chc-dayobs-dot" aria-hidden="true" />
-          {isCurrentDayObs ? (
+          {isLiveDay ? (
             <span>
               Showing <strong>tonight</strong> · {date}
               {disconnected && " — disconnected, not updating"}
