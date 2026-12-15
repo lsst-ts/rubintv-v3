@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 524 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 526 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -415,8 +415,8 @@ Safe to skim.
   `4c6f43b`, `ebb613c`, `ac1988f`, `fbb6c38`, `1abf9c1`, `709b56a`,
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
   `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`,
-  `ff50460`, `97e1897`, `b290ce8`, `2e1e860`, `16ee94f`, `dd57dd6`, and
-  the commit that noted the config error's join.
+  `ff50460`, `97e1897`, `b290ce8`, `2e1e860`, `16ee94f`, `dd57dd6`,
+  `16f14a1`, and the commit that noted the picture buttons' fields.
 
 ---
 
@@ -2283,6 +2283,29 @@ and the preload), `web/src/lib/columns.ts` and
   (`useAngledHeaders.test.tsx` passes a string); the existing tests of
   the arrow keys, the preload, the retries and the column preferences
   cover the rewrites
+- `b76a764` (later) Remove the logo and button fields that no page
+  reads. The last of the design assessment's residue. Group 25 drew
+  locations and cameras as picture buttons and group 34 took the
+  pictures away, but what fed them stayed: the config parsed a logo, a
+  text colour, a text shadow and an icon for each location and camera,
+  an icon for each channel and a camera's extra buttons, the API sent
+  them, and no page read any. Gone from the API: `logo`, `text_colour`
+  and `text_shadow` on locations and cameras, `icon` on cameras and
+  channels, and `extra_buttons` with `ExtraButtonOut`. Gone from
+  `config/models.py` with them, and from `config/loader.py` the
+  handling of extra buttons and their legacy `linkURL` spelling. A
+  channel's `text_colour` stays, which the channel view colours its
+  strip of sibling channels by. `models_data.yaml` loses those keys
+  (43 lines, one of them ComCam's "Movies View" button) and the 19
+  images in `web/public/logos/` are deleted, which every build had
+  still copied. For deployments: the loader of group 70 refuses a key
+  nothing reads, so these keys now stop the start like any other
+  unknown key, and a location or camera block copied from the old
+  app's file needs them taken out; the operator guide's "The cameras
+  and locations file" says so. `openapi.json` and the generated types
+  lose the fields. The tests: the case with `logo` and `extra_buttons`
+  among the refused keys in `tests/test_config.py`, in place of one
+  for a misspelt key inside an extra button
 
 ---
 
