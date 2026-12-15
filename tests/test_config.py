@@ -281,7 +281,7 @@ ONE_CAMERA = (
 
 def test_legacy_field_spellings_are_accepted(tmp_path: Path) -> None:
     # The YAML carries the old app's spellings: `color` beside `colour`,
-    # camelCase extra-button and mosaic fields. The modern spellings load
+    # camelCase mosaic fields. The modern spellings load
     # too, and either way the models hold the canonical names.
     models = _models_from(
         tmp_path,
@@ -291,9 +291,6 @@ def test_legacy_field_spellings_are_accepted(tmp_path: Path) -> None:
         "    channels:\n"
         "      - {name: c1, title: C1, color: '#f00'}\n"
         "      - {name: c2, title: C2, colour: '#0f0'}\n"
-        "    extra_buttons:\n"
-        "      - {title: M, name: m, linkURL: mosaic}\n"
-        "      - {title: N, name: n, link_url: night}\n"
         "    mosaic_view_meta:\n"
         "      - {channel: c1, mediaType: video, metaColumns: [Exposure]}\n"
         "      - {channel: c2}\n",
@@ -301,7 +298,6 @@ def test_legacy_field_spellings_are_accepted(tmp_path: Path) -> None:
     cam = models.location("loc").camera("a")  # type: ignore[union-attr]
     assert cam is not None
     assert [c.colour for c in cam.channels] == ["#f00", "#0f0"]
-    assert [b.link_url for b in cam.extra_buttons] == ["mosaic", "night"]
     assert [(m.media_type, m.meta_columns) for m in cam.mosaic_view_meta] == [
         ("video", ["Exposure"]),
         ("image", []),
@@ -436,9 +432,12 @@ CAMERA_A = "cameras:\n  - {name: a, title: A}\n"
             r"camera 'a' time_since_clock: colour: Extra inputs",
         ),
         (
-            ONE_CAMERA + "cameras:\n  - name: a\n    title: A\n"
-            "    extra_buttons: [{title: M, name: m, linkURL: mosaic, url: x}]\n",
-            r"camera 'a' extra button 'm': url: Extra inputs",
+            # The old app's picture buttons: nothing draws them, so their
+            # keys are unknown ones now.
+            ONE_CAMERA + "cameras:\n  - name: a\n    title: A\n    logo: A.jpg\n"
+            "    extra_buttons: [{title: M, name: m, linkURL: mosaic}]\n",
+            r"camera 'a': logo: Extra inputs are not permitted; "
+            r"extra_buttons: Extra inputs",
         ),
         (
             "locations: []\ncameras: []\n"

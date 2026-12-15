@@ -40,9 +40,6 @@ locations:
     profile_name: rubin-rubintv-data-summit-embargo
     bucket_name: rubin-rubintv-data-summit
     endpoint_url: https://sdfembs3.sdf.slac.stanford.edu
-    logo: Summit.jpg
-    text_colour: "#fff"
-    text_shadow: true
     camera_groups:
       Simonyi Telescope: [lsstcam, lsstcam_aos, lsstcam_guider, tma]
       Environment and Performance: [auxtel, allsky, dream, ra_performance]
@@ -52,7 +49,6 @@ locations:
     profile_name: rubin-rubintv-data-usdf-embargo
     bucket_name: rubin-rubintv-data-usdf
     endpoint_url: https://sdfembs3.sdf.slac.stanford.edu
-    logo: SLAC_Logo.svg
     has_cluster_status: true
     camera_groups:
       Nightly Validation: [lsstcam, lsstcam_aos, lsstcam_guider, ra_performance]
@@ -63,9 +59,6 @@ locations:
     profile_name: rubin-rubintv-data-bts
     bucket_name: rubin-rubintv-data-bts
     endpoint_url: https://s3dfrgw.slac.stanford.edu
-    logo: bts_720.jpg
-    text_colour: "#fff"
-    text_shadow: true
     camera_groups:
       Telescope Mounted:
         [auxtel, lsstcam, lsstcam_aos, lsstcam_guider, ra_performance]
@@ -78,7 +71,6 @@ locations:
     profile_name: rubin-rubintv-data-tts
     bucket_name: rubin-rubintv-data-tts
     endpoint_url: https://s3dfrgw.slac.stanford.edu
-    logo: cactus.svg
     camera_groups:
       Telescope Mounted: [auxtel]
       Cameras: [fake_auxtel, comcam, comcam_aos]
@@ -88,9 +80,6 @@ locations:
     title: Base
     profile_name: base-data-base
     bucket_name: rubintv
-    logo: bts_720.jpg
-    text_colour: "#fff"
-    text_shadow: true
     has_cluster_status: true
     camera_groups:
       Telescope Mounted:
@@ -102,7 +91,6 @@ locations:
     title: Tucson
     profile_name: tucson-data-tucson
     bucket_name: rubintv
-    logo: cactus.svg
     camera_groups:
       Cameras: [auxtel, fake_auxtel, comcam, comcam_aos]
       Telescopes: [tma]
@@ -111,9 +99,6 @@ locations:
     title: Summit
     profile_name: summit-data-summit
     bucket_name: rubintv
-    logo: Summit.jpg
-    text_colour: "#fff"
-    text_shadow: true
     has_cluster_status: true
     camera_groups:
       Simonyi Telescope: [lsstcam, lsstcam_aos, lsstcam_guider, tma]
@@ -133,8 +118,6 @@ cameras:
   - name: lsstcam
     title: LSSTCam
     online: true
-    logo: LSSTSummit.jpg
-    text_colour: "#fff"
     time_since_clock:
       label: Time since last image
     image_viewer_link:
@@ -180,13 +163,10 @@ cameras:
         title: Whole Day Movie
         per_day: true
         colour: "#83daee"
-        icon: movies
 
   - name: lsstcam_aos
     title: LSSTCamAOS
     online: true
-    logo: LSSTSummitDonuts.jpg
-    text_colour: "#fff"
     time_since_clock:
       label: Time since last refocus
     channels:
@@ -224,8 +204,6 @@ cameras:
   - name: lsstcam_guider
     title: LSSTCam guider
     online: true
-    logo: LSSTCamGuider.jpg
-    text_colour: "#fff0"
     time_since_clock:
       label: Time since last refocus
     channels:
@@ -253,8 +231,6 @@ cameras:
   - name: ra_performance
     title: Rapid Analysis Performance
     online: true
-    text_colour: "rgba(0,0,0,0)"
-    logo: RA_Performance.jpg
     copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}, \"detector\": 0}"
     channels:
       - name: timing_diagram
@@ -267,8 +243,6 @@ cameras:
   - name: dream
     title: DREAM
     online: true
-    logo: DREAM.jpg
-    text_colour: "#fff0"
     time_since_clock:
       label: Time since last image
     channels:
@@ -279,7 +253,6 @@ cameras:
   - name: tma
     title: TMA
     online: true
-    logo: TMA.jpg
     copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}}"
     channels:
       - name: mount
@@ -292,7 +265,6 @@ cameras:
   - name: auxtel
     title: AuxTel
     online: true
-    logo: AuxTel.jpg
     night_report_prefix: auxtel_night_reports
     copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}, \"detector\": 0}"
     image_viewer_link: "http://ccs.lsst.org/FITSInfo/view.html?image=AT_O_{dayObs}_{seqNum:06}&raft=R00&color=grey&bias=Simple+Overscan+Correction&scale=Per-Segment&source=RubinTV"
@@ -374,8 +346,6 @@ cameras:
   - name: allsky
     title: All Sky
     online: true
-    logo: AllSky.jpg
-    text_colour: "#fff"
     live_view: true
     mosaic_view_meta:
       - channel: stills
@@ -394,17 +364,10 @@ cameras:
   - name: comcam
     title: ComCam
     online: true
-    logo: ComCam.jpg
     copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}}"
     image_viewer_link: "http://ccs.lsst.org/FITSInfo/view.html?image=CC_O_{dayObs}_{seqNum:06}"
     time_since_clock:
       label: Time since last image
-    extra_buttons:
-      - title: Movies View
-        name: moviesView
-        linkURL: mosaic
-        logo: AI-astral-movie.jpg
-        text_colour: "#fff"
     mosaic_view_meta:
       - channel: day_movie
         mediaType: video
@@ -435,17 +398,14 @@ cameras:
         title: Whole Day Movie
         per_day: true
         colour: "#83daee"
-        icon: movies
       - name: last_n_movie
         title: Last N Images Movie
         per_day: true
         colour: "#83eebe"
-        icon: movies
 
   - name: comcam_sim
     title: ComCamSim
     online: true
-    logo: ComCamSim.jpg
     copy_row_template: "dataId = {\"day_obs\": {dayObs}, \"seq_num\": {seqNum}}"
     channels:
       - name: focal_plane_mosaic
@@ -461,7 +421,6 @@ cameras:
   - name: comcam_sim_aos
     title: ComCamSimAOS
     online: true
-    logo: Donut_watching.jpg
     channels:
       - name: fp_donut_gallery
         title: Focal Plane Donut Gallery
@@ -482,8 +441,6 @@ cameras:
   - name: comcam_aos
     title: ComCamAOS
     online: true
-    logo: Donut_watching_grey.jpg
-    text_colour: "#fff"
     time_since_clock:
       label: Time since last refocus
     channels:

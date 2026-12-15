@@ -60,7 +60,6 @@ from lsst.ts.rubintv.config.models import (
     AdminRedisMenuItem,
     Camera,
     Channel,
-    ExtraButton,
     Location,
     Models,
     MosaicViewEntry,
@@ -344,24 +343,12 @@ def _normalise_camera(row: dict[str, Any], what: str) -> dict[str, Any]:
         body["time_since_clock"] = _validate(
             TimeSinceClock, body["time_since_clock"], f"{what} time_since_clock"
         )
-    if "extra_buttons" in body:
-        body["extra_buttons"] = [
-            _normalise_extra_button(b, what)
-            for b in _rows(body["extra_buttons"], f"{what} extra_buttons")
-        ]
     if "mosaic_view_meta" in body:
         body["mosaic_view_meta"] = [
             _normalise_mosaic_entry(m, what)
             for m in _rows(body["mosaic_view_meta"], f"{what} mosaic_view_meta")
         ]
     return body
-
-
-def _normalise_extra_button(row: dict[str, Any], camera: str) -> ExtraButton:
-    body = {**row}
-    if "linkURL" in body:
-        body["link_url"] = body.pop("linkURL")
-    return _validate(ExtraButton, body, f"{camera} extra button {row.get('name')!r}")
 
 
 def _normalise_mosaic_entry(row: dict[str, Any], camera: str) -> MosaicViewEntry:

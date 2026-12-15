@@ -1938,39 +1938,6 @@
             "type": "boolean",
             "title": "Online"
           },
-          "logo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Logo"
-          },
-          "text_colour": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text Colour"
-          },
-          "icon": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Icon"
-          },
           "channels": {
             "items": {
               "$ref": "#/components/schemas/ChannelOut"
@@ -2061,13 +2028,6 @@
               }
             ]
           },
-          "extra_buttons": {
-            "items": {
-              "$ref": "#/components/schemas/ExtraButtonOut"
-            },
-            "type": "array",
-            "title": "Extra Buttons"
-          },
           "mosaic_view_meta": {
             "items": {
               "$ref": "#/components/schemas/MosaicViewEntryOut"
@@ -2081,9 +2041,6 @@
           "name",
           "title",
           "online",
-          "logo",
-          "text_colour",
-          "icon",
           "channels",
           "metadata_columns",
           "locked_columns",
@@ -2094,7 +2051,6 @@
           "copy_row_template",
           "live_view",
           "time_since_clock",
-          "extra_buttons",
           "mosaic_view_meta"
         ],
         "title": "CameraOut",
@@ -2156,33 +2112,6 @@
           "online": {
             "type": "boolean",
             "title": "Online"
-          },
-          "logo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Logo"
-          },
-          "text_colour": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text Colour"
-          },
-          "text_shadow": {
-            "type": "boolean",
-            "title": "Text Shadow",
-            "default": false
           },
           "latest_date": {
             "anyOf": [
@@ -2252,17 +2181,6 @@
             ],
             "title": "Text Colour"
           },
-          "icon": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Icon"
-          },
           "per_day": {
             "type": "boolean",
             "title": "Per Day"
@@ -2275,7 +2193,6 @@
           "label",
           "colour",
           "text_colour",
-          "icon",
           "per_day"
         ],
         "title": "ChannelOut"
@@ -2479,53 +2396,6 @@
           "exceptions"
         ],
         "title": "ExtInfoOut"
-      },
-      "ExtraButtonOut": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "link_url": {
-            "type": "string",
-            "title": "Link Url"
-          },
-          "logo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Logo"
-          },
-          "text_colour": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text Colour"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title",
-          "name",
-          "link_url",
-          "logo",
-          "text_colour"
-        ],
-        "title": "ExtraButtonOut"
       },
       "GuideBlocksOut": {
         "properties": {
@@ -2817,32 +2687,6 @@
             "type": "string",
             "title": "Title"
           },
-          "logo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Logo"
-          },
-          "text_colour": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text Colour"
-          },
-          "text_shadow": {
-            "type": "boolean",
-            "title": "Text Shadow"
-          },
           "is_teststand": {
             "type": "boolean",
             "title": "Is Teststand"
@@ -2863,9 +2707,6 @@
         "required": [
           "name",
           "title",
-          "logo",
-          "text_colour",
-          "text_shadow",
           "is_teststand",
           "has_cluster_status",
           "camera_groups"
@@ -2937,33 +2778,6 @@
           "title": {
             "type": "string",
             "title": "Title"
-          },
-          "logo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Logo"
-          },
-          "text_colour": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text Colour"
-          },
-          "text_shadow": {
-            "type": "boolean",
-            "title": "Text Shadow",
-            "default": false
           },
           "is_teststand": {
             "type": "boolean",
