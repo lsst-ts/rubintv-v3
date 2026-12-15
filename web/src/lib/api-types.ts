@@ -722,12 +722,6 @@ export interface components {
             title: string;
             /** Online */
             online: boolean;
-            /** Logo */
-            logo: string | null;
-            /** Text Colour */
-            text_colour: string | null;
-            /** Icon */
-            icon: string | null;
             /** Channels */
             channels: components["schemas"]["ChannelOut"][];
             /** Metadata Columns */
@@ -749,8 +743,6 @@ export interface components {
             /** Live View */
             live_view: boolean;
             time_since_clock: components["schemas"]["TimeSinceClockOut"] | null;
-            /** Extra Buttons */
-            extra_buttons: components["schemas"]["ExtraButtonOut"][];
             /** Mosaic View Meta */
             mosaic_view_meta: components["schemas"]["MosaicViewEntryOut"][];
         };
@@ -782,15 +774,6 @@ export interface components {
             title: string;
             /** Online */
             online: boolean;
-            /** Logo */
-            logo?: string | null;
-            /** Text Colour */
-            text_colour?: string | null;
-            /**
-             * Text Shadow
-             * @default false
-             */
-            text_shadow: boolean;
             /** Latest Date */
             latest_date?: string | null;
             /** Primary Image */
@@ -808,8 +791,6 @@ export interface components {
             colour: string | null;
             /** Text Colour */
             text_colour: string | null;
-            /** Icon */
-            icon: string | null;
             /** Per Day */
             per_day: boolean;
         };
@@ -891,19 +872,6 @@ export interface components {
                 [key: string]: string;
             };
         };
-        /** ExtraButtonOut */
-        ExtraButtonOut: {
-            /** Title */
-            title: string;
-            /** Name */
-            name: string;
-            /** Link Url */
-            link_url: string;
-            /** Logo */
-            logo: string | null;
-            /** Text Colour */
-            text_colour: string | null;
-        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -959,12 +927,6 @@ export interface components {
             name: string;
             /** Title */
             title: string;
-            /** Logo */
-            logo: string | null;
-            /** Text Colour */
-            text_colour: string | null;
-            /** Text Shadow */
-            text_shadow: boolean;
             /** Is Teststand */
             is_teststand: boolean;
             /** Has Cluster Status */
@@ -1001,15 +963,6 @@ export interface components {
             name: string;
             /** Title */
             title: string;
-            /** Logo */
-            logo?: string | null;
-            /** Text Colour */
-            text_colour?: string | null;
-            /**
-             * Text Shadow
-             * @default false
-             */
-            text_shadow: boolean;
             /**
              * Is Teststand
              * @default false

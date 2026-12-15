@@ -47,7 +47,6 @@ from lsst.ts.rubintv.api.schemas import (
     DatePayload,
     EventOut,
     ExtInfoOut,
-    ExtraButtonOut,
     LocationOut,
     LocationSummary,
     MetadataChangesOut,
@@ -72,9 +71,6 @@ async def list_locations(
         LocationSummary(
             name=loc.name,
             title=loc.title,
-            logo=loc.logo,
-            text_colour=loc.text_colour,
-            text_shadow=loc.text_shadow,
             is_teststand=loc.is_teststand,
             has_cluster_status=loc.has_cluster_status,
         )
@@ -123,9 +119,6 @@ async def get_location_detail(
                     name=c.name,
                     title=c.title,
                     online=c.online,
-                    logo=c.logo,
-                    text_colour=c.text_colour,
-                    text_shadow=c.text_shadow,
                     latest_date=state.store.latest_date(location.name, c.name),
                     primary_image=_primary_image_path(state, location.name, c),
                 )
@@ -138,9 +131,6 @@ async def get_location_detail(
     return LocationOut(
         name=location.name,
         title=location.title,
-        logo=location.logo,
-        text_colour=location.text_colour,
-        text_shadow=location.text_shadow,
         is_teststand=location.is_teststand,
         has_cluster_status=location.has_cluster_status,
         camera_groups=groups,
@@ -153,9 +143,6 @@ async def get_camera_detail(camera: Camera = Depends(get_camera)) -> CameraOut:
         name=camera.name,
         title=camera.title,
         online=camera.online,
-        logo=camera.logo,
-        text_colour=camera.text_colour,
-        icon=camera.icon,
         channels=[
             ChannelOut(
                 name=ch.name,
@@ -163,7 +150,6 @@ async def get_camera_detail(camera: Camera = Depends(get_camera)) -> CameraOut:
                 label=ch.label,
                 colour=ch.colour,
                 text_colour=ch.text_colour,
-                icon=ch.icon,
                 per_day=ch.per_day,
             )
             for ch in camera.channels
@@ -181,16 +167,6 @@ async def get_camera_detail(camera: Camera = Depends(get_camera)) -> CameraOut:
             if camera.time_since_clock
             else None
         ),
-        extra_buttons=[
-            ExtraButtonOut(
-                title=b.title,
-                name=b.name,
-                link_url=b.link_url,
-                logo=b.logo,
-                text_colour=b.text_colour,
-            )
-            for b in camera.extra_buttons
-        ],
         mosaic_view_meta=[
             MosaicViewEntryOut(
                 channel=m.channel,

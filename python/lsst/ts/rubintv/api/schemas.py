@@ -38,7 +38,6 @@ class ChannelOut(BaseModel):
     label: str
     colour: str | None
     text_colour: str | None
-    icon: str | None
     per_day: bool
 
 
@@ -48,15 +47,6 @@ class CameraSummary(BaseModel):
     name: str
     title: str
     online: bool
-    logo: str | None = None
-    """Logo image filename from the config. The frontend doesn't draw it:
-    the location's camera cards show ``primary_image``."""
-    text_colour: str | None = None
-    """CSS colour the config gives for a title over the logo. Not read by
-    the frontend."""
-    text_shadow: bool = False
-    """Whether the config asks for a shadow behind a title over the logo.
-    Not read by the frontend."""
     latest_date: str | None = None
     """Most recent observing day with data (YYYY-MM-DD), or None if the camera
     has no data yet. The client compares it to the current day_obs to show a
@@ -76,9 +66,6 @@ class CameraGroupOut(BaseModel):
 class LocationSummary(BaseModel):
     name: str
     title: str
-    logo: str | None = None
-    text_colour: str | None = None
-    text_shadow: bool = False
     is_teststand: bool = False
     has_cluster_status: bool = False
     """Whether this location runs a cluster/detector-status service, so the
@@ -89,9 +76,6 @@ class LocationSummary(BaseModel):
 class LocationOut(BaseModel):
     name: str
     title: str
-    logo: str | None
-    text_colour: str | None
-    text_shadow: bool
     is_teststand: bool
     has_cluster_status: bool
     camera_groups: list[CameraGroupOut]
@@ -99,14 +83,6 @@ class LocationOut(BaseModel):
 
 class TimeSinceClockOut(BaseModel):
     label: str
-
-
-class ExtraButtonOut(BaseModel):
-    title: str
-    name: str
-    link_url: str
-    logo: str | None
-    text_colour: str | None
 
 
 class MosaicViewEntryOut(BaseModel):
@@ -121,9 +97,6 @@ class CameraOut(BaseModel):
     name: str
     title: str
     online: bool
-    logo: str | None
-    text_colour: str | None
-    icon: str | None
     channels: list[ChannelOut]
     metadata_columns: dict[str, str]
     locked_columns: list[str]
@@ -138,7 +111,6 @@ class CameraOut(BaseModel):
     to describe the rendering mode positively and to apply to any camera
     shaped this way, not just All Sky."""
     time_since_clock: TimeSinceClockOut | None
-    extra_buttons: list[ExtraButtonOut]
     mosaic_view_meta: list[MosaicViewEntryOut]
 
 

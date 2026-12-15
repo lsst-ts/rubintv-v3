@@ -53,10 +53,13 @@ start with a `ConfigError` that names the item: a pod with a bad file
 never serves. What is refused:
 
 - a key nothing reads, at the top level or in any location, camera,
-  channel, button, mosaic tile, cluster-status set or admin menu. A
-  misspelt key is the usual cause (`endpointurl`, `text_color`); the
-  legacy spellings the old app used (`bucket_name`, `color`, `linkURL`,
-  `mediaType`) are still read;
+  channel, mosaic tile, cluster-status set or admin menu. A misspelt
+  key is the usual cause (`endpointurl`, `text_color`); the legacy
+  spellings the old app used (`bucket_name`, `color`, `mediaType`) are
+  still read. The old app's keys for its picture buttons are refused
+  with the rest, since no page draws them: `logo`, `text_shadow`,
+  `icon` and `extra_buttons` anywhere, and `text_colour` on a location
+  or camera (a channel's is still read);
 - a key written twice in one mapping, which YAML would settle by keeping
   the last;
 - two locations, cameras, channels of one camera, cluster-status sets or

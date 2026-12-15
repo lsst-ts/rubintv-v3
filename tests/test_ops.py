@@ -668,20 +668,20 @@ def test_spa_index_needs_no_worker_thread(
 
 
 def test_spa_serves_public_assets_from_dist_root(tmp_path: Path) -> None:
-    # Vite copies web/public/* verbatim into dist/ (logos, rubin-mark.png).
+    # Vite copies web/public/* verbatim into dist/ (the icons, licenses/).
     # These must come back as the actual files — the catch-all previously
-    # answered them with index.html, which broke every logo image.
+    # answered them with index.html, which broke every image among them.
     dist = tmp_path / "dist"
-    (dist / "logos").mkdir(parents=True)
+    (dist / "images").mkdir(parents=True)
     (dist / "index.html").write_text("<!doctype html><div id=root></div>")
-    (dist / "logos" / "Summit.jpg").write_bytes(b"\xff\xd8jpegbytes")
+    (dist / "images" / "mark.jpg").write_bytes(b"\xff\xd8jpegbytes")
 
     with run_app(spa_dist=dist) as client:
-        resp = client.get("/logos/Summit.jpg")
+        resp = client.get("/images/mark.jpg")
         assert resp.status_code == 200
         assert resp.content == b"\xff\xd8jpegbytes"
         # A path that names no real file still falls back to the SPA index.
-        assert "id=root" in client.get("/logos/missing.jpg").text
+        assert "id=root" in client.get("/images/missing.jpg").text
 
 
 # The shape of Vite's index.html with the relative base the build uses: every

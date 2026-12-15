@@ -144,7 +144,6 @@ class Channel(_Strict):
     label: str = ""
     colour: Colour | None = None
     text_colour: Colour | None = None
-    icon: str | None = None
     prefix: Segment | None = None
     """Optional override of the path segment used in S3 keys for this channel
     (defaults to ``name``). The few legacy channels that store under a
@@ -169,18 +168,6 @@ class MosaicViewEntry(_Strict):
     meta_columns: list[str] = Field(default_factory=list)
 
 
-class ExtraButton(_Strict):
-    """An extra navigation button from the old app's config. Parsed and
-    sent with the camera, but the SPA draws nothing from it."""
-
-    title: str
-    name: str
-    link_url: str
-    """Relative URL within the camera (e.g. ``mosaic``)."""
-    logo: str | None = None
-    text_colour: Colour | None = None
-
-
 class TimeSinceClock(_Strict):
     """A camera-specific 'time since last X' clock shown on the header."""
 
@@ -193,10 +180,6 @@ class Camera(_Strict):
     name: CameraName
     title: str
     online: bool = True
-    logo: str | None = None
-    text_colour: Colour | None = None
-    text_shadow: bool = False
-    icon: str | None = None
     channels: list[Channel] = Field(default_factory=list)
     primary_channel: str | None = None
     """The channel that represents this camera at a glance — its latest image
@@ -228,7 +211,6 @@ class Camera(_Strict):
     it's a positive description of the rendering mode and applies to any
     camera shaped that way, not just All Sky."""
     time_since_clock: TimeSinceClock | None = None
-    extra_buttons: list[ExtraButton] = Field(default_factory=list)
     mosaic_view_meta: list[MosaicViewEntry] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -278,9 +260,6 @@ class Location(_Strict):
     bucket: str
     profile: str | None = None
     endpoint: str | None = None
-    logo: str | None = None
-    text_colour: Colour | None = None
-    text_shadow: bool = False
     is_teststand: bool = False
     has_cluster_status: bool = False
     camera_groups: dict[str, list[str]] = Field(default_factory=dict)

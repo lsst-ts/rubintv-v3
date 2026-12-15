@@ -19,7 +19,6 @@ const channel = (name: string, over: Partial<CameraOut["channels"][number]> = {}
   label: name,
   colour: null,
   text_colour: null,
-  icon: null,
   per_day: false,
   ...over,
 });
