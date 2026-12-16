@@ -1,7 +1,7 @@
 import { fireEvent } from "@testing-library/react";
 import * as d3 from "d3";
 import * as Astronomy from "astronomy-engine";
-import { renderGuide } from "./timeline";
+import { clearSkyCache, renderGuide } from "./timeline";
 import type { GuideBlockDatum, GuideBlockInput, RenderGuideOptions } from "./timeline";
 
 // The timeline mounted directly into the `.guide-*` markup the Guide view
@@ -149,6 +149,7 @@ describe("drawing", () => {
   });
 
   test("a night whose sun and moon searches fail is drawn as daylight with no moon", () => {
+    clearSkyCache(); // earlier tests drew this night, and their answer is kept
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const boom = () => {
       throw new Error("no convergence");
@@ -173,6 +174,7 @@ describe("drawing", () => {
   test("a night whose sky can't be worked out at all is still drawn, as daylight", () => {
     // Not a search that found nothing, but the calculation itself failing:
     // the chart must not go down with it.
+    clearSkyCache();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     sky.broken = true;
     try {
@@ -189,6 +191,94 @@ describe("drawing", () => {
     } finally {
       sky.broken = false;
     }
+  });
+
+  describe("a night's twilight and moon times", () => {
+    const sun = vi.mocked(Astronomy.SearchAltitude);
+    const moon = vi.mocked(Astronomy.SearchRiseSet);
+    // What was drawn behind the blocks: each band's and moon overlay's
+    // place and colour.
+    const sky = () =>
+      Array.from(root.querySelectorAll(".twilight-background, .moon-overlay")).map((el) =>
+        ["class", "x", "y", "width", "fill"].map((a) => el.getAttribute(a)).join(" "),
+      );
+    const remount = (...args: Parameters<typeof mount>) => {
+      handle?.dispose();
+      root.remove();
+      return mount(...args);
+    };
+
+    beforeEach(() => {
+      clearSkyCache();
+      sun.mockClear();
+      moon.mockClear();
+    });
+
+    test("are searched for once, and the next chart draws the same sky without searching", () => {
+      mount();
+      // Three nights: eight sun altitudes and a moonrise and moonset each.
+      expect(sun).toHaveBeenCalledTimes(24);
+      expect(moon).toHaveBeenCalledTimes(6);
+      const first = sky();
+      expect(first.length).toBeGreaterThan(3 * 5);
+
+      // As when a poll brings a new block: a new chart over the same nights.
+      remount([...NIGHTS, block("BLOCK-T9", "2025-04-14T06:00:00Z", "2025-04-14T06:30:00Z", 50, 60)]);
+      expect(sun).toHaveBeenCalledTimes(24);
+      expect(moon).toHaveBeenCalledTimes(6);
+      expect(sky()).toEqual(first);
+    });
+
+    test("are searched for on a night the earlier chart did not have", () => {
+      mount([NIGHTS[0]]);
+      expect(sun).toHaveBeenCalledTimes(8);
+      remount();
+      expect(sun).toHaveBeenCalledTimes(24);
+      expect(moon).toHaveBeenCalledTimes(6);
+    });
+
+    test("are kept for the hour the observing day starts at, not for the date alone", () => {
+      mount();
+      const noon = sky();
+      // From 00:00 UTC these blocks fall on 04-12 to 04-14, two of them
+      // dates the first chart drew, as nights that began twelve hours later.
+      remount(NIGHTS, { dayStartUtcHour: 0 });
+      expect(sun).toHaveBeenCalledTimes(48);
+      expect(moon).toHaveBeenCalledTimes(12);
+      expect(sky()).not.toEqual(noon);
+    });
+
+    test("are searched for again after a night when one sun search failed", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      sun.mockImplementationOnce(() => {
+        throw new Error("no convergence");
+      });
+      mount([NIGHTS[1]]);
+      expect(warn).toHaveBeenCalledWith("Could not find sunset for 2025-04-12:", "no convergence");
+      const partial = sky();
+
+      remount([NIGHTS[1]]);
+      expect(sun).toHaveBeenCalledTimes(16);
+      expect(moon).toHaveBeenCalledTimes(2); // the moon's were found, and kept
+      expect(sky().length).toBeGreaterThan(partial.length);
+
+      remount([NIGHTS[1]]);
+      expect(sun).toHaveBeenCalledTimes(16);
+    });
+
+    test("are searched for again after a night when the moon search failed", () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      moon.mockImplementationOnce(() => {
+        throw new Error("no convergence");
+      });
+      mount([NIGHTS[1]]);
+      expect(root.querySelectorAll(".moon-overlay")).toHaveLength(0);
+
+      remount([NIGHTS[1]]);
+      expect(moon).toHaveBeenCalledTimes(3);
+      expect(sun).toHaveBeenCalledTimes(8);
+      expect(root.querySelectorAll(".moon-overlay").length).toBeGreaterThan(0);
+    });
   });
 
   test("dispose removes the chart, the tooltip and the document listeners", () => {

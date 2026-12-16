@@ -122,6 +122,28 @@ interface MoonEvent {
     minutes: number;
 }
 
+interface MoonTimes {
+    moonrise: MoonEvent | null;
+    moonset: MoonEvent | null;
+}
+
+// A night's twilight and moon times, kept for the life of the page. They
+// depend only on the observing day and the UTC hour it starts at, and a chart
+// is rebuilt whenever its blocks change (once a minute while observing), each
+// time for every night since the first block: ten searches a night, which
+// for the 804 rows of December 2026 was 570 of a build's 820 ms under jsdom.
+// Keyed by both; held outside renderGuide so that the next chart finds them.
+// A night whose search failed is not kept, so the next chart tries it again.
+const twilightByNight = new Map<string, TwilightEvent[]>();
+const moonByNight = new Map<string, MoonTimes>();
+
+/** Forget every night's twilight and moon times. For tests, which make the
+ *  searches fail for a night an earlier test has already drawn. */
+export function clearSkyCache(): void {
+    twilightByNight.clear();
+    moonByNight.clear();
+}
+
 interface FuzzyMatch {
     score: number;
     matched: boolean;
@@ -373,6 +395,10 @@ export function renderGuide(root: HTMLElement, opts: RenderGuideOptions): { disp
 
     // Function to calculate twilight times for a given observing day
     function calculateTwilightTimes(astronomicalDayStr: string): TwilightEvent[] {
+        const nightKey = `${astronomicalDayStr}@${DAY_START}`;
+        const known = twilightByNight.get(nightKey);
+        if (known) return known;
+        let complete = true;
         try {
             // Create observer object for Cerro Pachón
             const observer = new Astronomy.Observer(CERRO_PACHON_LAT, CERRO_PACHON_LON, CERRO_PACHON_ELEVATION);
@@ -427,6 +453,7 @@ export function renderGuide(root: HTMLElement, opts: RenderGuideOptions): { disp
                         }
                     }
                 } catch (e) {
+                    complete = false;
                     console.warn(`Could not find ${twilight.name} for ${astronomicalDayStr}:`, (e as Error).message);
                 }
             }
@@ -434,6 +461,7 @@ export function renderGuide(root: HTMLElement, opts: RenderGuideOptions): { disp
             // Sort events by time
             events.sort((a, b) => a.minutes - b.minutes);
 
+            if (complete) twilightByNight.set(nightKey, events);
             return events;
 
         } catch (error) {
@@ -532,7 +560,10 @@ export function renderGuide(root: HTMLElement, opts: RenderGuideOptions): { disp
     }
 
     // Function to calculate moon rise and set times for a given observing day
-    function calculateMoonTimes(astronomicalDayStr: string): { moonrise: MoonEvent | null; moonset: MoonEvent | null } | null {
+    function calculateMoonTimes(astronomicalDayStr: string): MoonTimes | null {
+        const nightKey = `${astronomicalDayStr}@${DAY_START}`;
+        const known = moonByNight.get(nightKey);
+        if (known) return known;
         try {
             // Create observer object for Cerro Pachón
             const observer = new Astronomy.Observer(CERRO_PACHON_LAT, CERRO_PACHON_LON, CERRO_PACHON_ELEVATION);
@@ -571,6 +602,7 @@ export function renderGuide(root: HTMLElement, opts: RenderGuideOptions): { disp
                     };
                 }
 
+                moonByNight.set(nightKey, { moonrise, moonset });
             } catch (e) {
                 console.warn(`Could not find moon rise/set for ${astronomicalDayStr}:`, (e as Error).message);
             }
