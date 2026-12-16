@@ -97,15 +97,14 @@ def _deny(request: Request, user: str | None, detail: str) -> NoReturn:
 #
 # The Redis ``redis_detectors`` streams and ``admin_redis_menus`` are defined
 # at the top level of the config, not under a location, so these endpoints are
-# site-wide. Readback values are held under the ``"*"`` key (see
-# ``redis_inputs.py``).
+# site-wide, as is the store of readback values (see ``redis_inputs.py``).
 
 
 @router.get("/admin/controls", response_model=ControlsOut)
 def get_site_controls(
     state: AppState = Depends(get_app_state),
 ) -> ControlsOut:
-    return ControlsOut(values=state.controls.all("*"))
+    return ControlsOut(values=state.controls.all())
 
 
 @router.get("/admin/menus", response_model=AdminMenusOut)

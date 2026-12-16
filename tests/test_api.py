@@ -182,7 +182,7 @@ def test_admin_menus_lists_configured_menus(seeded_client: TestClient) -> None:
 
 def test_site_controls_readback(seeded_client: TestClient) -> None:
     state = seeded_client.app.state.app_state  # type: ignore[attr-defined]
-    state.controls.set("*", "AOS_READBACK", "danish")
+    state.controls.set("AOS_READBACK", "danish")
     resp = seeded_client.get("/api/admin/controls")
     assert resp.status_code == 200
     assert resp.json()["values"]["AOS_READBACK"] == "danish"

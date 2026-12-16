@@ -183,11 +183,10 @@ def test_detector_store_keeps_when_each_set_was_written(
 
 def test_control_store_discard() -> None:
     controls = ControlStore()
-    controls.set("*", "A_READBACK", "1")
-    controls.discard("*", "A_READBACK")
-    controls.discard("*", "NEVER_SET")
-    controls.discard("nowhere", "A_READBACK")
-    assert controls.all("*") == {}
+    controls.set("A_READBACK", "1")
+    controls.discard("A_READBACK")
+    controls.discard("NEVER_SET")
+    assert controls.all() == {}
 
 
 def test_redis_link_reports_ages(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -500,7 +499,7 @@ async def test_redis_down_at_startup_is_retried_until_it_answers(
     await _eventually(lambda: fake.attempts >= 8)
     assert inputs.link.connected is False
     assert inputs.link.read_at is None
-    assert controls.all("*") == {}
+    assert controls.all() == {}
     assert published == []
     # One warning per reader however many tries have failed; the retries
     # themselves go on at debug.
@@ -513,7 +512,7 @@ async def test_redis_down_at_startup_is_retried_until_it_answers(
 
     fake.down = False
     await _eventually(lambda: inputs.link.connected)
-    assert controls.all("*") == {"AOS_READBACK": "DANISH"}
+    assert controls.all() == {"AOS_READBACK": "DANISH"}
     assert detectors.all() == {"sfmSet0": {"workers": {"189": {"status": "busy"}}}}
     assert inputs.link.read_at is not None
     # Both pages are told, once: each shows whether Redis is being read.
@@ -594,7 +593,7 @@ async def test_readback_loop_publishes_control_changes(
     _patch_from_url(monkeypatch, fake)
 
     await inputs.start()
-    await _eventually(lambda: controls.all("*") == {"AOS_READBACK": "danish"})
+    await _eventually(lambda: controls.all() == {"AOS_READBACK": "danish"})
     assert fake.pubsubs[0].patterns == ["__keyspace@0__:*_READBACK"]
     # Connecting told both pages; then the one change.
     assert published == ["detectorStatus", "controlReadback", "controlReadback"]
@@ -618,12 +617,12 @@ async def test_readback_event_for_a_deleted_key_drops_the_value(
     bus = EventBus()
     published = _published(bus)
     controls = ControlStore()
-    controls.set("*", "AOS_READBACK", "danish")
+    controls.set("AOS_READBACK", "danish")
     inputs = RedisInputs("redis://x", bus, controls, DetectorStore(), [])
     inputs._redis = _LoopFakeRedis()  # type: ignore[assignment]
 
     await inputs._readback_event("__keyspace@0__:AOS_READBACK")
-    assert controls.all("*") == {}
+    assert controls.all() == {}
     assert published == ["controlReadback"]
     assert logged == [("redis.readback.gone", {"key": "AOS_READBACK"})]
 
@@ -655,7 +654,7 @@ async def test_readback_seeds_the_configured_controls_on_connect(
         ["RUBINTV_CONTROL_AOS_READBACK", "RUBINTV_CONTROL_UNSET_READBACK"]
     ]
     # Only readbacks that exist are stored, under their full key.
-    assert controls.all("*") == {"RUBINTV_CONTROL_AOS_READBACK": "DANISH"}
+    assert controls.all() == {"RUBINTV_CONTROL_AOS_READBACK": "DANISH"}
     # Whether the analysis side answered a send is otherwise invisible: the
     # seed lists what it found.
     assert (
@@ -685,7 +684,7 @@ async def test_readback_seed_with_nothing_set_stores_nothing(
     await inputs.start()
     await _eventually(lambda: inputs.link.connected)
     assert fake.mget_calls == [["K_READBACK"]]
-    assert controls.all("*") == {}
+    assert controls.all() == {}
     # Nothing but the link coming up.
     assert published == ["detectorStatus", "controlReadback"]
     await inputs.stop()
@@ -718,7 +717,7 @@ async def test_readbacks_are_polled_so_a_lost_event_is_only_late(
 
     # Changed with no event to say so.
     fake.store["AOS_READBACK"] = "TIE"
-    await _eventually(lambda: controls.all("*") == {"AOS_READBACK": "TIE"})
+    await _eventually(lambda: controls.all() == {"AOS_READBACK": "TIE"})
     assert (
         "redis.readback.change",
         {"key": "AOS_READBACK", "value": "TIE", "via": "poll"},
@@ -727,7 +726,7 @@ async def test_readbacks_are_polled_so_a_lost_event_is_only_late(
 
     # Gone (deleted, expired, or flushed with everything else).
     fake.store.clear()
-    await _eventually(lambda: controls.all("*") == {})
+    await _eventually(lambda: controls.all() == {})
     assert ("redis.readback.gone", {"key": "AOS_READBACK"}) in logged
     assert published.count("controlReadback") == 4
     # Each poll is also proof that Redis still answers.
@@ -806,7 +805,7 @@ async def test_a_redis_that_forbids_config_is_read_by_poll_alone(
 
     await inputs.start()
     await _eventually(lambda: len(fake.mget_calls) >= 3)
-    assert controls.all("*") == {"AOS_READBACK": "DANISH"}
+    assert controls.all() == {"AOS_READBACK": "DANISH"}
     assert inputs.link.connected is True
     assert _events(logged).count("redis.config_set.failed") == 1
     assert fake.config_sets == []
@@ -899,7 +898,7 @@ async def test_readback_loop_reconnects_after_error(
 
     await inputs.start()
     # The change only arrives after the loop restarts on the second pubsub.
-    await _eventually(lambda: controls.all("*") == {"AOS_READBACK": "danish"})
+    await _eventually(lambda: controls.all() == {"AOS_READBACK": "danish"})
     assert len(made) == 2  # reconnected
     assert made[0].closed is True  # the broken pubsub was released
     assert inputs.link.connected is True

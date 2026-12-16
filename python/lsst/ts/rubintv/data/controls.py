@@ -22,36 +22,37 @@
 """What Redis last said: control values (readback) and cluster status.
 
 In-memory stores, and nothing here talks to Redis. The Redis readers
-(``redis_inputs``) fill them, site-wide control values under the ``"*"``
-location. The WebSocket handler reads both and the admin API reads the
-control values; its per-location ``POST`` also writes one, under that
-location's name, which never reaches Redis. ``RedisLink``
-says whether Redis is being read at all, so a page can tell a current
-picture from one left over from before an outage.
+(``redis_inputs``) fill them, and nothing else writes to them. The
+WebSocket handler reads both and the admin API reads the control values.
+``RedisLink`` says whether Redis is being read at all, so a page can tell
+a current picture from one left over from before an outage.
 """
 
 from __future__ import annotations
 
 import time
-from collections import defaultdict
 from dataclasses import dataclass
 
 
 class ControlStore:
-    """In-memory control values keyed by (location, key)."""
+    """The control readbacks, as Redis last gave them: key to value.
+
+    One set for the deployment: Redis and the controls it carries belong to
+    the site, not to a location.
+    """
 
     def __init__(self) -> None:
-        self._values: dict[str, dict[str, str]] = defaultdict(dict)
+        self._values: dict[str, str] = {}
 
-    def all(self, location: str) -> dict[str, str]:
-        return dict(self._values.get(location, {}))
+    def all(self) -> dict[str, str]:
+        return dict(self._values)
 
-    def set(self, location: str, key: str, value: str) -> None:
-        self._values[location][key] = value
+    def set(self, key: str, value: str) -> None:
+        self._values[key] = value
 
-    def discard(self, location: str, key: str) -> None:
+    def discard(self, key: str) -> None:
         """Forget a value (its key is gone from Redis)."""
-        self._values.get(location, {}).pop(key, None)
+        self._values.pop(key, None)
 
 
 @dataclass
