@@ -71,29 +71,16 @@ export function tabsForCamera(
 }
 
 export interface ShellNav {
-  location: string;
-  camera: string;
   // The site-wide system page in view, if any (detectors/admin/status).
   system: "detectors" | "admin" | "status" | null;
   // The active camera-view tab id (matches a tabsForCamera id).
   activeTab: string;
   locations: { name: string; title: string }[];
-  cameraGroups: {
-    label: string;
-    cameras: {
-      name: string;
-      title: string;
-      online: boolean;
-      latestDate: string | null;
-    }[];
-  }[];
   cameraInfo: CameraOut | undefined;
   // True until the camera config has settled (arrived, or failed). Until then
   // the shell can't tell what kind of camera it's on, so it holds back the
   // header parts that depend on it.
   cameraPending: boolean;
-  hasClusterStatus: boolean;
-  isLoading: boolean;
   // The shell-level date state, driving the topbar's date picker. `date` is
   // resolved the same way the Table view resolves it (URL ?date= → newest date
   // → ""), so the picker, the table, and the channel views all agree. Only
@@ -166,15 +153,6 @@ export function useShellNav(): ShellNav {
     queryKey: queryKeys.locations(),
     queryFn: api.locations,
     staleTime: STALE.config,
-  });
-
-  // The active location's detail. Its camera groups filled the retired
-  // sidebar's camera list; nothing in the shell reads cameraGroups now.
-  const locationQ = useQuery({
-    queryKey: queryKeys.location(location),
-    queryFn: () => api.location(location),
-    staleTime: STALE.config,
-    enabled: !!location,
   });
 
   // Full camera detail drives the tab bar (which views this camera offers).
@@ -284,29 +262,13 @@ export function useShellNav(): ShellNav {
   // Defensive: fetch stubs (and a backend mid-deploy) can return non-arrays;
   // never let the shell crash the whole app over malformed nav data.
   const rawLocations = Array.isArray(locationsQ.data) ? locationsQ.data : [];
-  const rawGroups = Array.isArray(locationQ.data?.camera_groups)
-    ? locationQ.data.camera_groups
-    : [];
 
   return {
-    location,
-    camera,
     system,
     activeTab,
     locations: rawLocations.map((l) => ({ name: l.name, title: l.title })),
-    cameraGroups: rawGroups.map((g) => ({
-      label: g.label,
-      cameras: (Array.isArray(g.cameras) ? g.cameras : []).map((c) => ({
-        name: c.name,
-        title: c.title,
-        online: c.online,
-        latestDate: c.latest_date ?? null,
-      })),
-    })),
     cameraInfo: cameraQ.data,
     cameraPending: cameraQ.isPending,
-    hasClusterStatus: locationQ.data?.has_cluster_status ?? false,
-    isLoading: locationsQ.isPending,
     date,
     linkDate,
     calendar,
