@@ -133,8 +133,8 @@ export function Guide() {
       <section className="guide-page">
         <h1>Observing guide</h1>
         <p className="guide-notice">
-          The observing guide is not configured on this deployment (no ConsDB
-          endpoint).
+          The observing guide is not configured on this deployment: it has no
+          ConsDB endpoint, or one of its settings could not be used.
         </p>
       </section>
     );

@@ -35,6 +35,7 @@ from lsst.ts.rubintv.config.settings import Settings
 from lsst.ts.rubintv.data import consdb
 from lsst.ts.rubintv.data.consdb import QueryResult
 from moto import mock_aws
+from pydantic import ValidationError
 
 from tests.conftest import CONFIG_PATH, TEST_BUCKET, PrefixedTestClient
 from tests.test_guide import COLUMNS, row
@@ -69,6 +70,83 @@ def test_guide_is_disabled_without_a_consdb_url() -> None:
         # The interim names for plain BLOCK-123 programs, until Jira's arrive.
         assert names["names"]["BLOCK-365"].startswith("Generic survey imaging")
         assert names["aliases"]["BLOCK-487"] == "BLOCK-T487"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('["lsstcam","latiss"]', ["lsstcam", "latiss"]),  # as Phalanx sets it
+        ("lsstcam,latiss", ["lsstcam", "latiss"]),
+        ("lsstcam", ["lsstcam"]),
+        (" LSSTCam , latiss, ", ["lsstcam", "latiss"]),
+        ('["LSSTCam"]', ["lsstcam"]),
+        ("", []),
+        # Not a list the guide can use, but not a reason to stop here: the
+        # pieces go on as names, for the guide to refuse.
+        ('["lsstcam", "latiss"', ['["lsstcam"', '"latiss"']),
+        ('{"lsstcam": 1}', ['{"lsstcam": 1}']),
+    ],
+)
+def test_the_instrument_list_is_read_as_json_or_comma_separated(
+    raw: str, expected: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RUBINTV_GUIDE_INSTRUMENTS", raw)
+    settings = Settings(_env_file=None, site="test")
+    assert settings.guide_instruments == expected
+
+
+def test_the_instrument_list_defaults_to_lsstcam_and_takes_a_list() -> None:
+    assert Settings(_env_file=None, site="test").guide_instruments == ["lsstcam"]
+    given = Settings(_env_file=None, site="test", guide_instruments=["LATISS "])
+    assert given.guide_instruments == ["latiss"]
+    # Neither text nor a list can't come from the environment; it is left
+    # for pydantic to refuse.
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, site="test", guide_instruments=5)
+
+
+@pytest.mark.parametrize(
+    ("env", "reason"),
+    [
+        ({"RUBINTV_GUIDE_INSTRUMENTS": '["lsst cam"]'}, "instrument name"),
+        ({"RUBINTV_GUIDE_INSTRUMENTS": '["lsstcam", "latiss"'}, "instrument name"),
+        ({"RUBINTV_GUIDE_INSTRUMENTS": ""}, "no guide instrument"),
+        ({"RUBINTV_GUIDE_SINCE": "2025/04/01"}, "start day: '2025/04/01'"),
+        ({"RUBINTV_GUIDE_PAGE_SIZE": "0"}, "page size"),
+        ({"RUBINTV_GUIDE_POLL_INTERVAL_SECONDS": "0"}, "poll interval"),
+        ({"RUBINTV_GUIDE_MAX_GAP_MINUTES": "inf"}, "infinity"),
+    ],
+)
+def test_a_guide_setting_that_cannot_be_used_turns_off_the_guide_not_the_app(
+    env: dict[str, str], reason: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each of these once stopped the app as it started (the instrument list
+    # that is not JSON, as the settings were read), so the pod restarted in
+    # a loop and every camera page was down over an optional one.
+    errors: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "lsst.ts.rubintv.app.log.error", lambda event, **kw: errors.append((event, kw))
+    )
+    queries: list[str] = []
+    monkeypatch.setattr(
+        consdb.ConsDbClient,
+        "query_sync",
+        lambda self, sql: queries.append(sql) or QueryResult(COLUMNS, []),
+    )
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    with run_app(consdb_url="http://consdb.test/consdb/query") as app:
+        # The lifespan ran, so the app is up; only the guide is missing.
+        assert app.get("/api/health/live").status_code == 200
+        cfg = app.get("/api/guide").json()
+        assert cfg["enabled"] is False and cfg["instruments"] == []
+        assert app.get("/api/guide/lsstcam/blocks").status_code == 404
+        assert app.get("/api/guide/programs").status_code == 200
+
+    disabled = [kw for event, kw in errors if event == "guide.disabled"]
+    assert len(disabled) == 1 and reason in str(disabled[0]["reason"])
+    assert queries == []
 
 
 def test_blocks_are_served_once_the_sweep_completes(

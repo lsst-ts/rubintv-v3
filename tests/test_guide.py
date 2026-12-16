@@ -42,6 +42,7 @@ from lsst.ts.rubintv.data.guide import (
     GuideService,
     day_obs_str,
     exposure_from_record,
+    since_exposure_id,
     tai_to_utc,
 )
 
@@ -533,17 +534,66 @@ async def test_stop_during_a_poll_ends_the_loop_without_an_error(
     assert logged == []  # a shutdown is not a failed poll
 
 
-def test_instrument_names_are_validated() -> None:
-    with pytest.raises(ValueError):
-        GuideService(
-            FakeConsDb([]),
-            ["lsstcam; drop"],
-            since_day_obs="2025-04-01",
-            max_gap=MAX_GAP,
-            poll_interval=1,
-            page_size=1,
-            cache_dir=None,
-        )
+def build_service(**override: Any) -> GuideService:
+    """A service from the smallest values it accepts, bar ``override``."""
+    kwargs: dict[str, Any] = {
+        "instruments": ["lsstcam"],
+        "since_day_obs": "2025-04-01",
+        "max_gap": timedelta(0),
+        "poll_interval": 0.001,
+        "page_size": 1,
+        "cache_dir": None,
+    }
+    kwargs.update(override)
+    return GuideService(FakeConsDb([]), kwargs.pop("instruments"), **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        # Names go into the SQL's schema name, so only ConsDB's own shape.
+        ({"instruments": ["lsstcam; drop"]}, "instrument name: 'lsstcam; drop'"),
+        ({"instruments": ["LSSTCam"]}, "instrument name: 'LSSTCam'"),
+        ({"instruments": ["lsstcam\n"]}, "instrument name"),
+        ({"instruments": ["lsstcam", ""]}, "instrument name: ''"),
+        ({"instruments": []}, "no guide instrument"),
+        ({"since_day_obs": "2025/04/01"}, "start day: '2025/04/01'"),
+        ({"since_day_obs": "2025-04-01T00:00"}, "start day"),
+        ({"since_day_obs": "2025-13-45"}, "start day"),
+        ({"since_day_obs": "yesterday"}, "start day"),
+        ({"since_day_obs": ""}, "start day: ''"),
+        # A poll that never sleeps, or never wakes.
+        ({"poll_interval": 0}, "poll interval"),
+        ({"poll_interval": -1}, "poll interval"),
+        ({"poll_interval": float("inf")}, "poll interval"),
+        ({"poll_interval": float("nan")}, "poll interval"),
+        # LIMIT 0 never reads a short page, so one poll would never end.
+        ({"page_size": 0}, "page size"),
+        ({"page_size": -5}, "page size"),
+        ({"max_gap": timedelta(minutes=-1)}, "block gap"),
+    ],
+)
+def test_settings_the_guide_cannot_use_are_refused(
+    override: dict[str, Any], message: str
+) -> None:
+    # Each is a ValueError, the one thing the app's lifespan takes to mean
+    # "run without the guide" (see test_guide_api).
+    with pytest.raises(ValueError, match=message):
+        build_service(**override)
+
+
+def test_the_smallest_usable_settings_are_accepted() -> None:
+    svc = build_service()
+    assert list(svc.instruments) == ["lsstcam"]
+
+
+@pytest.mark.parametrize("day", ["2025-04-01", " 2025-04-01\n", "2025-4-1"])
+def test_the_sweep_starts_just_below_the_start_days_first_exposure(day: str) -> None:
+    # exposure_id is day_obs * 100000 + seq_num. 2025-4-1 used to become
+    # day 202541, an id above every real exposure.
+    assert since_exposure_id(day) == 2025040099999
+    guide = build_service(since_day_obs=day).instruments["lsstcam"]
+    assert guide.last_exposure_id == 2025040099999
 
 
 def test_missing_or_blank_token_file_means_no_token(tmp_path: Path) -> None:

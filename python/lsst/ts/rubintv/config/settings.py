@@ -29,12 +29,14 @@ by :mod:`rubintv.config.loader`.
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # The Rapid Analysis environment sets ``RAPID_ANALYSIS_LOCATION`` to its own
 # deployment codes (``BTS``, ``TTS``, ``SUMMIT``, ``USDF``). Our config keys
@@ -174,13 +176,45 @@ class Settings(BaseSettings):
     """File holding an RSP bearer token for ``consdb_url``. Only needed when
     the endpoint sits behind Gafaelfawr (i.e. outside the cluster)."""
 
-    guide_instruments: list[str] = Field(default_factory=lambda: ["lsstcam"])
+    guide_instruments: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["lsstcam"]
+    )
     """ConsDB instruments (schema ``cdb_<name>``) the guide builds blocks
-    for. From the environment this is a JSON list, e.g.
-    ``RUBINTV_GUIDE_INSTRUMENTS='["lsstcam","latiss"]'``."""
+    for. From the environment this is a comma-separated list or a JSON
+    one: ``RUBINTV_GUIDE_INSTRUMENTS=lsstcam,latiss`` or
+    ``'["lsstcam","latiss"]'``. Names are lower-cased, as ConsDB's schemas
+    are. A name ConsDB could not have is not refused here but when the
+    guide is built, where it turns the guide off and nothing else (see
+    ``_build_guide`` in :mod:`lsst.ts.rubintv.app`)."""
+
+    @field_validator("guide_instruments", mode="before")
+    @classmethod
+    def _split_guide_instruments(cls, value: object) -> object:
+        """Read the instrument list in either form, without refusing it.
+
+        ``NoDecode`` hands the variable over as written. Left to
+        pydantic-settings it is parsed as JSON, and anything else
+        (``lsstcam,latiss``, a bare ``lsstcam``, an empty value) raises as
+        the module is imported, which stops the whole app over an optional
+        feature. Text that is not a JSON list is split on commas instead,
+        so a list that makes no sense still arrives as names, for the
+        guide to reject.
+        """
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                parsed = None
+            value = parsed if isinstance(parsed, list) else value.split(",")
+        if isinstance(value, list | tuple):
+            names = (str(item).strip().lower() for item in value)
+            return [name for name in names if name]
+        return value
 
     guide_since: str = "2025-04-01"
-    """Earliest day_obs (``YYYY-MM-DD``) the guide sweeps exposures from."""
+    """Earliest day_obs (``YYYY-MM-DD``) the guide sweeps exposures from.
+    Kept as text and read when the guide is built: one that is not a date
+    turns the guide off instead of stopping the app."""
 
     guide_poll_interval_seconds: float = 60.0
     """How often the guide asks ConsDB for exposures newer than its last."""

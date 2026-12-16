@@ -38,7 +38,7 @@ requirements:
     - uvicorn-standard
     - websockets
     - pydantic >=2.9
-    - pydantic-settings
+    - pydantic-settings >=2.7
     - pyyaml
     - boto3
     - orjson

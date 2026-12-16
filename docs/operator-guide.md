@@ -41,8 +41,8 @@ from the YAML at `RUBINTV_MODELS_PATH`.
 | `RUBINTV_RESET_HEAD_NODE_VALUE` | `1`                      | Value written to that key to trigger the reset.               |
 | `RUBINTV_CONSDB_URL`          | unset                      | ConsDB query endpoint. In-cluster: `http://consdb-pq.consdb:8080/consdb/query` (no auth). **Unset = the observing guide is disabled** and hidden from the nav. |
 | `RUBINTV_CONSDB_TOKEN_FILE`   | unset                      | File holding an RSP bearer token (`read:image` scope) for `RUBINTV_CONSDB_URL`. Only for an endpoint behind Gafaelfawr, i.e. local dev (see [Running the guide locally](#running-the-guide-locally)); in-cluster leave unset. A missing or empty file is logged and treated as no token. |
-| `RUBINTV_GUIDE_INSTRUMENTS`   | `["lsstcam"]`              | JSON list of ConsDB instruments (`cdb_<name>` schemas) the guide builds blocks for. |
-| `RUBINTV_GUIDE_SINCE`         | `2025-04-01`               | Earliest day_obs the guide sweeps.                            |
+| `RUBINTV_GUIDE_INSTRUMENTS`   | `["lsstcam"]`              | ConsDB instruments (`cdb_<name>` schemas) the guide builds blocks for: a JSON list, or the names separated by commas (`lsstcam,latiss`). Names are lower-cased. |
+| `RUBINTV_GUIDE_SINCE`         | `2025-04-01`               | Earliest day_obs the guide sweeps, as `YYYY-MM-DD`.           |
 | `RUBINTV_GUIDE_POLL_INTERVAL_SECONDS` | `60`               | How often the guide asks ConsDB for exposures newer than its last. |
 | `RUBINTV_GUIDE_MAX_GAP_MINUTES` | `15`                     | Longest pause between exposures of one program that keeps them in one block. |
 | `RUBINTV_GUIDE_PAGE_SIZE`     | `50000`                    | Rows per ConsDB query during the sweep.                       |
@@ -92,6 +92,15 @@ cache, after a single `guide.cache.disabled` warning); a ConsDB outage keeps
 serving the last blocks with a warning pill. An error during the first
 sweep (a wrong URL or token, ConsDB down at start) shows on the page too,
 as "Sweep stalled at N exposures, retrying" with ConsDB's message.
+
+A guide setting that can't be used turns the guide off and leaves the rest
+of the app running: an instrument name that is not lower-case letters,
+digits and underscores, an empty instrument list, a `RUBINTV_GUIDE_SINCE`
+that is not a `YYYY-MM-DD` date, a poll interval or page size of zero or
+less, a negative gap. The pod logs `guide.disabled` as an error, naming the
+value, and `/guide` is hidden as if no ConsDB were configured. One case
+still stops the app at startup, as it does for every setting: text where a
+number belongs (`RUBINTV_GUIDE_PAGE_SIZE=50k`).
 
 The ConsDB pods accept in-cluster traffic from any namespace, so the
 in-cluster URL needs no secret. The block descriptions come from two
@@ -143,6 +152,7 @@ it in the pod's log.
 |---|---|---|
 | `guide.enabled` | info | The guide is on: the `consdb_url` and the `instruments` it sweeps. |
 | `guide.disabled` | info | No `RUBINTV_CONSDB_URL`, so no guide. |
+| `guide.disabled` | error | A guide setting can't be used (`reason` names it and its value), so the app is running without the guide. Correct the setting and restart the pod. |
 | `guide.cache.loaded` | info | A warm start for an `instrument`: the `blocks` and `last_exposure_id` read from the cache. |
 | `guide.cache.skipped` | info | The cache is from an older release or another `RUBINTV_GUIDE_SINCE`, so the instrument is swept afresh. |
 | `guide.cache.load_failed` | error | The cache file couldn't be read (traceback attached); a cold start. |

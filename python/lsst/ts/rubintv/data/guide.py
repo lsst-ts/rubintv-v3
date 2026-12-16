@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -60,8 +61,9 @@ log = get_logger(__name__)
 TAI_MINUS_UTC = timedelta(seconds=37)
 
 # Instrument names flow into the SQL schema name, so they are validated
-# rather than quoted: ConsDB schemas are ``cdb_<lowercase name>``.
-_INSTRUMENT_RE = re.compile(r"^[a-z0-9_]+$")
+# rather than quoted: ConsDB schemas are ``cdb_<lowercase name>``. Used
+# with ``fullmatch``: ``$`` alone lets a trailing line break through.
+_INSTRUMENT_RE = re.compile(r"[a-z0-9_]+")
 
 # 2: blocks over the rollover record their range on each night, which a
 # version-1 cache lacks, so it is swept afresh.
@@ -271,6 +273,23 @@ class BlockGrouper:
         )
 
 
+def since_exposure_id(day_obs: str) -> int:
+    """The exposure_id just below every exposure of ``day_obs`` and later.
+
+    ``day_obs`` is ``YYYY-MM-DD``, and anything else is a ``ValueError``
+    that names it. Stripping the hyphens and calling ``int`` was not
+    enough: ``2025-4-1`` became day 202541, which sorts above every real
+    exposure_id, and ``2025-13-45`` passed as a date.
+    """
+    try:
+        day = datetime.strptime(day_obs.strip(), "%Y-%m-%d")
+    except ValueError:
+        raise ValueError(
+            f"invalid guide start day: {day_obs!r} is not a YYYY-MM-DD date"
+        ) from None
+    return int(day.strftime("%Y%m%d")) * 100000 - 1
+
+
 @dataclass
 class InstrumentGuide:
     """Per-instrument state: the grouper plus its sweep bookkeeping."""
@@ -312,11 +331,21 @@ class GuideService:
         page_size: int,
         cache_dir: Path | None,
     ) -> None:
+        # Every refusal here is a ValueError, which the app's lifespan turns
+        # into "no guide" instead of a failed start (see app._build_guide).
+        if not instruments:
+            raise ValueError("no guide instrument is named")
         for name in instruments:
-            if not _INSTRUMENT_RE.match(name):
+            if not _INSTRUMENT_RE.fullmatch(name):
                 raise ValueError(f"invalid guide instrument name: {name!r}")
+        if not 0 < poll_interval < math.inf:
+            raise ValueError(f"invalid guide poll interval: {poll_interval!r}")
+        if page_size < 1:
+            raise ValueError(f"invalid guide page size: {page_size!r}")
+        if max_gap < timedelta(0):
+            raise ValueError(f"invalid guide block gap: {max_gap!r}")
         self._client = client
-        self._since_id = int(since_day_obs.replace("-", "")) * 100000 - 1
+        self._since_id = since_exposure_id(since_day_obs)
         self._poll_interval = poll_interval
         self._page_size = page_size
         self._cache_dir = cache_dir / "guide" if cache_dir else None

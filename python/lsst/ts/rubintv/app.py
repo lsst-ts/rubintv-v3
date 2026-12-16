@@ -102,26 +102,37 @@ def _build_guide(settings: Settings) -> tuple[BlockNameService, GuideService | N
     guide's programs. A token file that can't be read is logged and
     treated as "no token" (see ``read_token``) so an unpopulated secret
     never blocks startup.
+
+    A guide setting the service refuses (an instrument name ConsDB could
+    not have, a start day that is not a date, a page size of zero) is
+    treated the same way: it is logged as an error and the app runs
+    without the guide. This is called from the lifespan, where an
+    exception stops the pod, and with it every camera page, over a feature
+    the site can do without.
     """
     guide: GuideService | None = None
     if settings.consdb_url:
-        client = ConsDbClient(
-            settings.consdb_url, read_token(settings.consdb_token_file)
-        )
-        guide = GuideService(
-            client,
-            list(settings.guide_instruments),
-            since_day_obs=settings.guide_since,
-            max_gap=timedelta(minutes=settings.guide_max_gap_minutes),
-            poll_interval=settings.guide_poll_interval_seconds,
-            page_size=settings.guide_page_size,
-            cache_dir=settings.cache_dir,
-        )
-        log.info(
-            "guide.enabled",
-            consdb_url=settings.consdb_url,
-            instruments=list(settings.guide_instruments),
-        )
+        try:
+            guide = GuideService(
+                ConsDbClient(
+                    settings.consdb_url, read_token(settings.consdb_token_file)
+                ),
+                list(settings.guide_instruments),
+                since_day_obs=settings.guide_since,
+                max_gap=timedelta(minutes=settings.guide_max_gap_minutes),
+                poll_interval=settings.guide_poll_interval_seconds,
+                page_size=settings.guide_page_size,
+                cache_dir=settings.cache_dir,
+            )
+        except (ValueError, OverflowError) as exc:
+            # OverflowError: timedelta's, for a gap too large to hold.
+            log.error("guide.disabled", reason=f"unusable guide setting: {exc}")
+        else:
+            log.info(
+                "guide.enabled",
+                consdb_url=settings.consdb_url,
+                instruments=list(settings.guide_instruments),
+            )
     else:
         log.info("guide.disabled", reason="no consdb_url configured")
     block_names = BlockNameService(
