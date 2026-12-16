@@ -222,26 +222,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/locations/{location}/cameras/{camera}/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Event By Key
-         * @description Resolve a specific event by its S3 key (validated by the parser).
-         */
-        get: operations["get_event_by_key_api_locations__location__cameras__camera__events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/guide": {
         parameters: {
             query?: never;
@@ -336,23 +316,6 @@ export interface paths {
         };
         /** Get Admin Menus */
         get: operations["get_admin_menus_api_admin_menus_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/detectors/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Detectors Config */
-        get: operations["get_detectors_config_api_detectors_config_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -905,38 +868,6 @@ export interface components {
             };
             /** Has Night Report */
             has_night_report: boolean;
-        };
-        /**
-         * DetectorOut
-         * @description One configured cluster-status stream (site-wide).
-         */
-        DetectorOut: {
-            /** Key */
-            key: string;
-            /** Name */
-            name: string;
-        };
-        /** DetectorsConfigOut */
-        DetectorsConfigOut: {
-            /** Detectors */
-            detectors: components["schemas"]["DetectorOut"][];
-        };
-        /** EventOut */
-        EventOut: {
-            /** Key */
-            key: string;
-            /** Camera */
-            camera: string;
-            /** Day Obs */
-            day_obs: string;
-            /** Channel */
-            channel: string;
-            /** Seq Num */
-            seq_num: number | string;
-            /** Filename */
-            filename: string;
-            /** Ext */
-            ext: string;
         };
         /** ExtInfoOut */
         ExtInfoOut: {
@@ -1631,40 +1562,6 @@ export interface operations {
             };
         };
     };
-    get_event_by_key_api_locations__location__cameras__camera__events_get: {
-        parameters: {
-            query: {
-                key: string;
-            };
-            header?: never;
-            path: {
-                camera: string;
-                location: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     guide_config_api_guide_get: {
         parameters: {
             query?: never;
@@ -1805,26 +1702,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminMenusOut"];
-                };
-            };
-        };
-    };
-    get_detectors_config_api_detectors_config_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DetectorsConfigOut"];
                 };
             };
         };

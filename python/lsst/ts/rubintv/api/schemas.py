@@ -200,27 +200,6 @@ class CalendarOut(BaseModel):
     the per-day viewer's date picker, which offers only nights with a movie."""
 
 
-class EventOut(BaseModel):
-    key: str
-    camera: str
-    day_obs: str
-    channel: str
-    seq_num: SeqNum
-    filename: str
-    ext: str
-
-
-class DetectorOut(BaseModel):
-    """One configured cluster-status stream (site-wide)."""
-
-    key: str
-    name: str
-
-
-class DetectorsConfigOut(BaseModel):
-    detectors: list[DetectorOut]
-
-
 class AdminMenuItemOut(BaseModel):
     label: str
 
