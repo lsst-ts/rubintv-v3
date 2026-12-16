@@ -43,6 +43,16 @@
 .guide-pill--busy { border-color: var(--accent-line); color: var(--accent); }
 .guide-pill--warn { border-color: var(--warn); color: var(--warn); }
 .guide-pill--bad { border-color: var(--warn); color: var(--warn); }
+/* The backend's own error text: one line, cut short (ConsDB's can quote a
+   long reply), with the whole of it in the pill's title. */
+.guide-pill-detail {
+  display: inline-block;
+  max-width: 30rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
 
 .guide-notice { color: var(--ink-soft); }
 .guide-empty { color: var(--ink-soft); font-style: italic; }

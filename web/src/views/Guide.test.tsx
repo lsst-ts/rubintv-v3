@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { BASE } from "../lib/basePath";
@@ -381,6 +381,65 @@ test("shows the sweep progress while the backend is still loading", async () => 
   renderGuide();
   expect(await screen.findByText(/Sweeping ConsDB/)).toBeDefined();
   expect(screen.getByText(/1,234 exposures/)).toBeDefined();
+  expect(screen.queryByText(/Sweep stalled/)).toBeNull();
+});
+
+test("shows an error that stops the first sweep, in place of the progress", async () => {
+  // A wrong token or URL at start: the backend is still "loading", and its
+  // error is the only sign that the count is not about to move.
+  const error = "ConsDB HTTP 401: Unauthorized";
+  mockApi({ blocks: { ...blocks, blocks: [], loading: true, exposures: 0, error } });
+  renderGuide();
+  const pill = await screen.findByText(/Sweep stalled at 0 exposures, retrying/);
+  expect(pill.getAttribute("title")).toBe(error);
+  expect(pill.querySelector(".guide-pill-detail")!.textContent).toBe(error);
+  expect(screen.queryByText(/Sweeping ConsDB/)).toBeNull();
+  expect(screen.queryByText(/showing last known blocks/)).toBeNull();
+});
+
+describe("how often the blocks are asked for", () => {
+  // The backend's reply, counted. Fake timers from before the render, so
+  // react-query's refetch timer is one of them.
+  function countBlockFetches(reply: GuideBlocksOut) {
+    mockApi({ blocks: reply });
+    const inner = globalThis.fetch;
+    const calls = { blocks: 0 };
+    globalThis.fetch = ((url: string, ...rest: unknown[]) => {
+      if (url.endsWith("/guide/lsstcam/blocks")) calls.blocks += 1;
+      return (inner as (...args: unknown[]) => unknown)(url, ...rest);
+    }) as unknown as typeof fetch;
+    return calls;
+  }
+  const sweeping = { ...blocks, blocks: [], loading: true, exposures: 1234 };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("every 5 s while the first sweep is filling in", async () => {
+    const calls = countBlockFetches(sweeping);
+    renderGuide();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.getByText(/Sweeping ConsDB/)).toBeDefined();
+    expect(calls.blocks).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(calls.blocks).toBe(2);
+  });
+
+  test("once a minute while an error has the sweep stopped", async () => {
+    const calls = countBlockFetches({ ...sweeping, error: "ConsDB unreachable: timed out" });
+    renderGuide();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.getByText(/Sweep stalled at 1,234 exposures/)).toBeDefined();
+    expect(calls.blocks).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(55_000));
+    expect(calls.blocks).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(calls.blocks).toBe(2);
+  });
 });
 
 test("explains when the guide is not configured", async () => {

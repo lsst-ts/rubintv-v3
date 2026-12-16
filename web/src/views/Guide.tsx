@@ -92,9 +92,11 @@ export function Guide() {
     queryFn: () => api.guideBlocks(name!),
     enabled: name !== undefined,
     // Poll briskly while the backend's first sweep is filling in, then at
-    // the backend's own cadence once it is only tailing new exposures.
+    // the backend's own cadence once it is only tailing new exposures. A
+    // sweep stopped by an error is not filling in: the backend tries again
+    // at that same cadence, so asking sooner only repeats the answer.
     refetchInterval: (q) =>
-      q.state.data?.loading ? SWEEP_REFRESH_MS : BLOCK_REFRESH_MS,
+      q.state.data?.loading && !q.state.data.error ? SWEEP_REFRESH_MS : BLOCK_REFRESH_MS,
   });
   const programs = useQuery({
     queryKey: ["guide", "programs"],
@@ -172,9 +174,18 @@ export function Guide() {
         )}
         <div className="guide-status" role="status">
           {blocks.isError && <span className="guide-pill guide-pill--bad">Guide unavailable</span>}
-          {status?.loading && (
+          {status?.loading && !status.error && (
             <span className="guide-pill guide-pill--busy">
               Sweeping ConsDB… {status.exposures.toLocaleString()} exposures so far
+            </span>
+          )}
+          {/* An error during the first sweep is shown too, and in words: a
+              wrong token or URL would otherwise read as a sweep that is
+              only slow, at "0 exposures so far", for as long as it lasted. */}
+          {status?.loading && status.error && (
+            <span className="guide-pill guide-pill--warn" title={status.error}>
+              Sweep stalled at {status.exposures.toLocaleString()} exposures, retrying —{" "}
+              <span className="guide-pill-detail">{status.error}</span>
             </span>
           )}
           {status && !status.loading && status.error && (

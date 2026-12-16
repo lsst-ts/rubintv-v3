@@ -89,7 +89,9 @@ cache in an older release's format is skipped, logging
 `guide.cache.skipped`, and swept afresh; a directory that can't be created
 there, such as the default `/scratch` on a pod without the PVC, means no
 cache, after a single `guide.cache.disabled` warning); a ConsDB outage keeps
-serving the last blocks with a warning pill.
+serving the last blocks with a warning pill. An error during the first
+sweep (a wrong URL or token, ConsDB down at start) shows on the page too,
+as "Sweep stalled at N exposures, retrying" with ConsDB's message.
 
 The ConsDB pods accept in-cluster traffic from any namespace, so the
 in-cluster URL needs no secret. The block descriptions come from two
@@ -148,7 +150,7 @@ it in the pod's log.
 | `guide.cache.write_failed` | warning | Writing the cache failed (`path`, `error`); retried after the next poll. |
 | `guide.page` | debug | A page of `rows` read from ConsDB. |
 | `guide.swept` | info | An `instrument`'s first sweep caught up (`blocks`, `exposures`) and "Sweeping ConsDB…" clears. |
-| `guide.consdb.error` | warning | A ConsDB query failed (`error`, e.g. `ConsDB HTTP 401`). The page shows it, keeps serving the last blocks, and the next poll retries. |
+| `guide.consdb.error` | warning | A ConsDB query failed (`error`, e.g. `ConsDB HTTP 401`). The page shows it (during the first sweep as "Sweep stalled…"), keeps serving the last blocks, and the next poll retries. |
 | `guide.poll.error` | error | A poll failed unexpectedly (traceback attached); retried at the next interval. |
 | `token.unreadable` | warning | A token file (`path`) couldn't be read, so what it gates runs without it: the ConsDB token, the Zephyr token or the Jira credential. |
 | `blocknames.zephyr.connected` | info | A Zephyr refresh worked: `count` test cases, and the token's identity. |
