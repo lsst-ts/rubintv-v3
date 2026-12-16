@@ -46,17 +46,10 @@ const OPTIONS: Array<[ThemeMode, string, () => ReactElement]> = [
   ["dark", "Dark", MoonIcon],
 ];
 
-// `vertical` stacks the segments. Nothing passes it now: it was for the
-// collapsed sidebar's left gutter, which the NavMenu drawer replaced
-// (see design/from-claude/Camera Table - Sidebar v2.html .theme-seg.vertical).
-export function ThemeToggle({ vertical = false }: { vertical?: boolean }) {
+export function ThemeToggle() {
   const [mode, setMode] = useTheme();
   return (
-    <div
-      className={"theme-seg" + (vertical ? " vertical" : "")}
-      role="group"
-      aria-label="Color theme"
-    >
+    <div className="theme-seg" role="group" aria-label="Color theme">
       {OPTIONS.map(([val, label, Icon]) => (
         <button
           key={val}

@@ -112,10 +112,3 @@ test("blocked storage neither breaks reading nor choosing a theme", () => {
   expect(theme()).toBe("dark");
   expect(pressed("Dark theme")).toBe("true");
 });
-
-test("the vertical variant stacks the same three choices", () => {
-  render(<ThemeToggle vertical />);
-  const group = screen.getByRole("group", { name: "Color theme" });
-  expect(group.className).toContain("vertical");
-  expect(screen.getAllByRole("button")).toHaveLength(3);
-});
