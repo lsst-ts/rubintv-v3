@@ -512,7 +512,7 @@ class RedisInputs:
         if not self._readback_keys:
             return
         values = await self._redis.mget(self._readback_keys)
-        held = self._controls.all("*")
+        held = self._controls.all()
         found: dict[str, str] = {}
         changed = False
         for key, raw in zip(self._readback_keys, values, strict=True):
@@ -526,7 +526,7 @@ class RedisInputs:
                 continue
             if not seed:
                 log.info("redis.readback.change", key=key, value=value, via="poll")
-            self._controls.set("*", key, value)
+            self._controls.set(key, value)
             changed = True
         if seed:
             log.info(
@@ -540,7 +540,7 @@ class RedisInputs:
 
     def _forget_readback(self, key: str) -> None:
         log.info("redis.readback.gone", key=key)
-        self._controls.discard("*", key)
+        self._controls.discard(key)
 
     async def _readback_event(self, channel: str) -> None:
         """Apply one keyspace event: fetch the key it names and republish."""
@@ -548,7 +548,7 @@ class RedisInputs:
         key = channel.split(":", 1)[-1]
         raw = await self._redis.get(key)
         if raw is None:
-            if key not in self._controls.all("*"):
+            if key not in self._controls.all():
                 return
             self._forget_readback(key)
         else:
@@ -557,7 +557,7 @@ class RedisInputs:
             # Rare (one per acknowledged control change), and the only
             # record of whether the analysis side answered a send.
             log.info("redis.readback.change", key=key, value=str(raw), via="event")
-            self._controls.set("*", key, str(raw))
+            self._controls.set(key, str(raw))
         self._bus.publish(StoreChange("controlReadback", "*", ""))
 
     async def _readback_loop(self) -> None:

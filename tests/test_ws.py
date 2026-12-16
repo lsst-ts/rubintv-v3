@@ -314,7 +314,7 @@ def test_ws_detector_and_admin_messages_say_how_fresh_they_are(
 def test_ws_admin_snapshot(ws_client) -> None:  # type: ignore[no-untyped-def]
     client, _ = ws_client
     state = client.app.state.app_state
-    state.controls.set("*", "AOS_READBACK", "danish")
+    state.controls.set("AOS_READBACK", "danish")
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"action": "subscribe", "topic": "admin", "location": ""})
         snap = ws.receive_json()
@@ -458,7 +458,7 @@ def test_ws_admin_change_carries_the_readback(
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"action": "subscribe", "topic": "admin", "location": ""})
         assert ws.receive_json()["data"]["controls"] == {}
-        state.controls.set("*", "AOS_READBACK", "tie")
+        state.controls.set("AOS_READBACK", "tie")
         state.store.bus.publish(StoreChange("controlReadback", "*", ""))
         msg = ws.receive_json()
         assert msg["type"] == "controlReadback"

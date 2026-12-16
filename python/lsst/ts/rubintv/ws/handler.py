@@ -164,7 +164,7 @@ class WsService:
                 "ages": self._detectors.ages(),
                 "redis": redis,
             }
-        return {"controls": self._controls.all("*"), "redis": redis}
+        return {"controls": self._controls.all(), "redis": redis}
 
     # -- per-connection handling ----------------------------------------
 
