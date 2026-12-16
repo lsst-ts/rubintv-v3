@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 526 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 530 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -416,7 +416,8 @@ Safe to skim.
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
   `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`,
   `ff50460`, `97e1897`, `b290ce8`, `2e1e860`, `16ee94f`, `dd57dd6`,
-  `16f14a1`, and the commit that noted the picture buttons' fields.
+  `16f14a1`, `5cbe0b8`, and the commit that noted the unused endpoints
+  and the sidebar's leftovers.
 
 ---
 
@@ -2306,6 +2307,29 @@ and the preload), `web/src/lib/columns.ts` and
   lose the fields. The tests: the case with `logo` and `extra_buttons`
   among the refused keys in `tests/test_config.py`, in place of one
   for a misspelt key inside an extra button
+- `e7731a9` (later) Keep the control readbacks in one map, with no
+  location. With the per-location endpoints gone (`7a70c64`), nothing
+  named a location to `ControlStore` but the readers' own `"*"`. It is
+  one map of key to value now (`all()`, `set(key, value)`,
+  `discard(key)` in `data/controls.py`), and 25 call sites lose the
+  argument. No behaviour changes
+- `c9ce8c3` (later) Remove two endpoints that nothing calls. From the
+  review's list of dead code: `GET /api/detectors/config`, which the
+  Cluster Status page was to be drawn from (it names its sets itself,
+  and the client helper went in group 50), and
+  `GET .../cameras/{camera}/events?key=`, which turned an S3 key into
+  its event and never had a caller. Gone with their schemas
+  (`DetectorsConfigOut`, `DetectorOut`, `EventOut`) and four tests;
+  `openapi.json` and the generated types follow
+- `541b89d` (later) Remove what the retired sidebar left in the shell.
+  The sidebar went in group 34. `useShellNav` still fetched the
+  location's detail on every camera page for the camera groups it had
+  listed, and returned them with `hasClusterStatus`, `isLoading` and
+  copies of the route's `location` and `camera`; `Layout`, its only
+  caller, read none of the five. The fields and the request are gone,
+  so a camera page no longer asks for `/api/locations/{location}` (the
+  Location page asks for itself). `ThemeToggle` loses its `vertical`
+  variant, with its CSS rule and test
 
 ---
 
