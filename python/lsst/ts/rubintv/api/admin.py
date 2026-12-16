@@ -45,8 +45,6 @@ from lsst.ts.rubintv.api.schemas import (
     AdminMenuOut,
     AdminMenusOut,
     AdminStatusOut,
-    DetectorOut,
-    DetectorsConfigOut,
 )
 from lsst.ts.rubintv.build_info import commit_date, git_sha, is_release
 from lsst.ts.rubintv.data.redis_inputs import READBACK_SUFFIX, RedisUnavailable
@@ -93,11 +91,11 @@ def _deny(request: Request, user: str | None, detail: str) -> NoReturn:
     raise HTTPException(status.HTTP_403_FORBIDDEN, detail)
 
 
-# --- Control readback and cluster-status config ------------------------------
+# --- Control readback and admin menus ----------------------------------------
 #
-# The Redis ``redis_detectors`` streams and ``admin_redis_menus`` are defined
-# at the top level of the config, not under a location, so these endpoints are
-# site-wide, as is the store of readback values (see ``redis_inputs.py``).
+# ``admin_redis_menus`` is defined at the top level of the config, not under
+# a location, so these endpoints are site-wide, as is the store of readback
+# values (see ``redis_inputs.py``).
 
 
 @router.get("/admin/controls", response_model=ControlsOut)
@@ -120,17 +118,6 @@ def get_admin_menus(
                 readback_prefix=menu.readback_prefix,
             )
             for menu in state.models.admin_redis_menus
-        ]
-    )
-
-
-@router.get("/detectors/config", response_model=DetectorsConfigOut)
-def get_detectors_config(
-    state: AppState = Depends(get_app_state),
-) -> DetectorsConfigOut:
-    return DetectorsConfigOut(
-        detectors=[
-            DetectorOut(key=d.key, name=d.name) for d in state.models.redis_detectors
         ]
     )
 

@@ -159,14 +159,6 @@ def test_camera_detail(seeded_client: TestClient) -> None:
     assert {c["name"] for c in body["channels"]} >= {"witness_detector", "day_movie"}
 
 
-def test_detectors_config_lists_configured_streams(seeded_client: TestClient) -> None:
-    resp = seeded_client.get("/api/detectors/config")
-    assert resp.status_code == 200
-    names = {d["name"] for d in resp.json()["detectors"]}
-    # From the packaged models_data.yaml's redis_detectors.
-    assert {"sfmSet0", "aosSet0"} <= names
-
-
 def test_admin_menus_lists_configured_menus(seeded_client: TestClient) -> None:
     resp = seeded_client.get("/api/admin/menus")
     assert resp.status_code == 200
@@ -890,15 +882,6 @@ def test_night_report_plot_404_when_missing(seeded_client: TestClient) -> None:
     assert resp.status_code == 404
 
 
-def test_event_by_key(seeded_client: TestClient) -> None:
-    key = f"lsstcam/{DATE}/witness_detector/000001/a.png"
-    resp = seeded_client.get(
-        "/api/locations/test/cameras/lsstcam/events", params={"key": key}
-    )
-    assert resp.status_code == 200
-    assert resp.json()["seq_num"] == 1
-
-
 def test_proxy_streams_object(seeded_client: TestClient) -> None:
     # The seeded object (a.png) does NOT follow the filename convention, so
     # the proxy's direct-key GET misses and it falls back to listing the seq
@@ -1620,14 +1603,6 @@ def test_metadata_revalidates_by_etag(seeded_client: TestClient) -> None:
     empty = seeded_client.get("/api/locations/test/cameras/lsstcam/metadata/2026-03-03")
     assert empty.json() == {}
     assert "ETag" not in empty.headers
-
-
-def test_event_key_of_another_camera_is_404(seeded_client: TestClient) -> None:
-    key = f"auxtel/{DATE}/monitor/000001/a.png"
-    resp = seeded_client.get(
-        "/api/locations/test/cameras/lsstcam/events", params={"key": key}
-    )
-    assert resp.status_code == 404
 
 
 def test_camera_without_channels_has_no_card_image() -> None:

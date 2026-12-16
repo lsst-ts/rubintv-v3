@@ -481,67 +481,6 @@
         }
       }
     },
-    "/api/locations/{location}/cameras/{camera}/events": {
-      "get": {
-        "tags": [
-          "data"
-        ],
-        "summary": "Get Event By Key",
-        "description": "Resolve a specific event by its S3 key (validated by the parser).",
-        "operationId": "get_event_by_key_api_locations__location__cameras__camera__events_get",
-        "parameters": [
-          {
-            "name": "camera",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Camera"
-            }
-          },
-          {
-            "name": "location",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Location"
-            }
-          },
-          {
-            "name": "key",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Key"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EventOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/locations/{location}/cameras/{camera}/nightly-summary/{date}": {
       "get": {
         "tags": [
@@ -637,27 +576,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminMenusOut"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/detectors/config": {
-      "get": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Get Detectors Config",
-        "operationId": "get_detectors_config_api_detectors_config_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DetectorsConfigOut"
                 }
               }
             }
@@ -2142,91 +2060,6 @@
         ],
         "title": "DatePayload",
         "description": "What the index holds for one camera and date: the channel data\nbehind a camera table. The table's metadata is fetched separately."
-      },
-      "DetectorOut": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "name"
-        ],
-        "title": "DetectorOut",
-        "description": "One configured cluster-status stream (site-wide)."
-      },
-      "DetectorsConfigOut": {
-        "properties": {
-          "detectors": {
-            "items": {
-              "$ref": "#/components/schemas/DetectorOut"
-            },
-            "type": "array",
-            "title": "Detectors"
-          }
-        },
-        "type": "object",
-        "required": [
-          "detectors"
-        ],
-        "title": "DetectorsConfigOut"
-      },
-      "EventOut": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "camera": {
-            "type": "string",
-            "title": "Camera"
-          },
-          "day_obs": {
-            "type": "string",
-            "title": "Day Obs"
-          },
-          "channel": {
-            "type": "string",
-            "title": "Channel"
-          },
-          "seq_num": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Seq Num"
-          },
-          "filename": {
-            "type": "string",
-            "title": "Filename"
-          },
-          "ext": {
-            "type": "string",
-            "title": "Ext"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "camera",
-          "day_obs",
-          "channel",
-          "seq_num",
-          "filename",
-          "ext"
-        ],
-        "title": "EventOut"
       },
       "ExtInfoOut": {
         "properties": {

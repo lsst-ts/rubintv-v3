@@ -45,7 +45,6 @@ from lsst.ts.rubintv.api.schemas import (
     CameraSummary,
     ChannelOut,
     DatePayload,
-    EventOut,
     ExtInfoOut,
     LocationOut,
     LocationSummary,
@@ -56,7 +55,6 @@ from lsst.ts.rubintv.api.schemas import (
 )
 from lsst.ts.rubintv.config.models import Camera, Location, Models
 from lsst.ts.rubintv.data.metadata import MetadataDoc, MetadataUnavailable
-from lsst.ts.rubintv.data.parser import parse_channel_event
 from lsst.ts.rubintv.middleware import accepts_gzip
 from lsst.ts.rubintv.state import AppState
 
@@ -322,23 +320,3 @@ async def get_metadata_changes(
             headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
         )
     return Response(doc.whole(), media_type="application/json")
-
-
-@router.get("/locations/{location}/cameras/{camera}/events", response_model=EventOut)
-async def get_event_by_key(
-    key: str,
-    camera: Camera = Depends(get_camera),
-) -> EventOut:
-    """Resolve a specific event by its S3 key (validated by the parser)."""
-    ev = parse_channel_event(key)
-    if ev is None or ev.camera != camera.name:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no event for key: {key}")
-    return EventOut(
-        key=ev.key,
-        camera=ev.camera,
-        day_obs=ev.day_obs,
-        channel=ev.channel,
-        seq_num=ev.seq_num,
-        filename=ev.filename,
-        ext=ev.ext,
-    )
