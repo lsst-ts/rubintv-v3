@@ -28,6 +28,7 @@ pieces (EventStore, pollers, WebSocket bus) into a known sequence.
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -103,16 +104,28 @@ def _build_guide(settings: Settings) -> tuple[BlockNameService, GuideService | N
     treated as "no token" (see ``read_token``) so an unpopulated secret
     never blocks startup.
 
-    A guide setting the service refuses (an instrument name ConsDB could
-    not have, a start day that is not a date, a page size of zero) is
-    treated the same way: it is logged as an error and the app runs
-    without the guide. This is called from the lifespan, where an
-    exception stops the pod, and with it every camera page, over a feature
-    the site can do without.
+    A guide setting that can't be used is treated the same way: it is
+    logged as an error and the app runs without the guide. That is one
+    the settings could not read (text where a number belongs, see
+    ``Settings.guide_setting_error``), one the service refuses (an
+    instrument name ConsDB could not have, a start day that is not a
+    date, a page size of zero), or a names refresh interval that would
+    leave no pause between requests to Zephyr and Jira. This is called
+    from the lifespan, where an exception stops the pod, and with it
+    every camera page, over a feature the site can do without.
     """
+    problems = [settings.guide_setting_error]
+    refresh = settings.block_names_refresh_seconds
+    if not 0 < refresh < math.inf:
+        problems.append(f"invalid block names refresh interval: {refresh!r}")
+        refresh = Settings.model_fields["block_names_refresh_seconds"].default
+    problem = "; ".join(p for p in problems if p)
+
     guide: GuideService | None = None
     if settings.consdb_url:
         try:
+            if problem:
+                raise ValueError(problem)
             guide = GuideService(
                 ConsDbClient(
                     settings.consdb_url, read_token(settings.consdb_token_file)
@@ -133,6 +146,12 @@ def _build_guide(settings: Settings) -> tuple[BlockNameService, GuideService | N
                 consdb_url=settings.consdb_url,
                 instruments=list(settings.guide_instruments),
             )
+    elif problem:
+        # No guide was asked for, so nothing is off by mistake; but say
+        # that a setting was passed over.
+        log.warning(
+            "guide.disabled", reason="no consdb_url configured", ignored=problem
+        )
     else:
         log.info("guide.disabled", reason="no consdb_url configured")
     block_names = BlockNameService(
@@ -142,7 +161,7 @@ def _build_guide(settings: Settings) -> tuple[BlockNameService, GuideService | N
         jira_url=settings.jira_url,
         jira_credential=read_token(settings.jira_token_file),
         project_key=settings.zephyr_project_key,
-        refresh_interval=settings.block_names_refresh_seconds,
+        refresh_interval=refresh,
         programs=guide.programs if guide else None,
     )
     return block_names, guide

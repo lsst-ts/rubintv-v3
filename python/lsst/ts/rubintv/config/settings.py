@@ -32,10 +32,17 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, Self
 from urllib.parse import quote
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import (
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # The Rapid Analysis environment sets ``RAPID_ANALYSIS_LOCATION`` to its own
@@ -50,6 +57,21 @@ _RAPID_ANALYSIS_SITE_ALIASES = {
     "SUMMIT": "summit",
     "USDF": "usdf-k8s",
 }
+
+
+# The observing guide's own settings. The guide is optional, so a value
+# among these that can't be read is kept from stopping the app: see
+# ``Settings._set_aside_unreadable_guide_settings``.
+_GUIDE_SETTINGS = frozenset(
+    {
+        "guide_instruments",
+        "guide_since",
+        "guide_poll_interval_seconds",
+        "guide_max_gap_minutes",
+        "guide_page_size",
+        "block_names_refresh_seconds",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -253,6 +275,48 @@ class Settings(BaseSettings):
     block_names_refresh_seconds: float = 86400.0
     """How often to re-fetch the block names from Zephyr and Jira when
     their tokens are configured."""
+
+    _guide_setting_error: str | None = PrivateAttr(default=None)
+
+    @property
+    def guide_setting_error(self) -> str | None:
+        """What was wrong with a guide setting that couldn't be read, naming
+        the setting and its value; ``None`` when all of them could. The
+        setting itself then holds its default, and the guide is not started
+        (see ``_build_guide`` in :mod:`lsst.ts.rubintv.app`)."""
+        return self._guide_setting_error
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _set_aside_unreadable_guide_settings(
+        cls, data: Any, handler: ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        """Keep a guide setting that can't be read from stopping the app.
+
+        Text where a number belongs (``RUBINTV_GUIDE_PAGE_SIZE=50k``) is
+        refused here, as the settings are read, which is as the module is
+        imported: the pod would restart in a loop, every camera page down,
+        over a page the site can do without. When everything refused is
+        one of the guide's own settings, they are read again without those
+        values and what was wrong is kept in ``guide_setting_error``. A
+        setting of anything else still stops the app, guide settings or
+        not.
+        """
+        try:
+            return handler(data)
+        except ValidationError as exc:
+            # An error's place starts with its setting's name; one with no
+            # place is the whole model's, and not the guide's.
+            refused = {
+                str(next(iter(err["loc"]), "")): err["msg"] for err in exc.errors()
+            }
+            if not isinstance(data, dict) or not refused.keys() <= _GUIDE_SETTINGS:
+                raise
+            settings = handler({k: v for k, v in data.items() if k not in refused})
+            settings._guide_setting_error = "; ".join(
+                f"{name}={data.get(name)!r}: {msg}" for name, msg in refused.items()
+            )
+            return settings
 
     poll_interval_seconds: float = 1.0
     """Current-day poll cadence."""

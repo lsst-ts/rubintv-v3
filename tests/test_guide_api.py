@@ -99,10 +99,70 @@ def test_the_instrument_list_defaults_to_lsstcam_and_takes_a_list() -> None:
     assert Settings(_env_file=None, site="test").guide_instruments == ["lsstcam"]
     given = Settings(_env_file=None, site="test", guide_instruments=["LATISS "])
     assert given.guide_instruments == ["latiss"]
-    # Neither text nor a list can't come from the environment; it is left
-    # for pydantic to refuse.
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, site="test", guide_instruments=5)
+    assert given.guide_setting_error is None
+
+
+@pytest.mark.parametrize(
+    ("name", "raw", "field", "default"),
+    [
+        ("RUBINTV_GUIDE_PAGE_SIZE", "50k", "guide_page_size", 50000),
+        ("RUBINTV_GUIDE_PAGE_SIZE", "", "guide_page_size", 50000),
+        ("RUBINTV_GUIDE_PAGE_SIZE", "2.5", "guide_page_size", 50000),
+        (
+            "RUBINTV_GUIDE_POLL_INTERVAL_SECONDS",
+            "1m",
+            "guide_poll_interval_seconds",
+            60.0,
+        ),
+        ("RUBINTV_GUIDE_MAX_GAP_MINUTES", "15 min", "guide_max_gap_minutes", 15.0),
+        (
+            "RUBINTV_BLOCK_NAMES_REFRESH_SECONDS",
+            "daily",
+            "block_names_refresh_seconds",
+            86400.0,
+        ),
+    ],
+)
+def test_a_guide_setting_that_cannot_be_read_is_set_aside_and_reported(
+    name: str, raw: str, field: str, default: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Text where a number belongs is refused as the settings are read,
+    # which for the app is as it is imported. For a guide setting that is
+    # kept, with the name and the value, for the guide to be left off.
+    monkeypatch.setenv(name, raw)
+    settings = Settings(_env_file=None, site="test")
+    assert getattr(settings, field) == default
+    assert settings.guide_setting_error is not None
+    assert settings.guide_setting_error.startswith(f"{field}={raw!r}: ")
+
+
+def test_every_unreadable_guide_setting_is_reported() -> None:
+    settings = Settings(
+        _env_file=None,
+        site="test",
+        guide_page_size="50k",
+        guide_instruments=5,
+        guide_since="2025-06-01",
+    )
+    error = settings.guide_setting_error
+    assert error is not None
+    assert "guide_page_size='50k': " in error and "guide_instruments=5: " in error
+    # What could be read is kept.
+    assert settings.guide_since == "2025-06-01"
+    assert settings.guide_instruments == ["lsstcam"]
+
+
+def test_an_unreadable_setting_of_anything_else_still_stops_the_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Only the guide is optional. A poll interval the app can't read is
+    # refused as before, and a guide setting beside it does not hide that.
+    monkeypatch.setenv("RUBINTV_POLL_INTERVAL_SECONDS", "fast")
+    with pytest.raises(ValidationError, match="poll_interval_seconds"):
+        Settings(_env_file=None, site="test")
+    monkeypatch.setenv("RUBINTV_GUIDE_PAGE_SIZE", "50k")
+    with pytest.raises(ValidationError, match="poll_interval_seconds"):
+        Settings(_env_file=None, site="test")
 
 
 @pytest.mark.parametrize(
@@ -115,6 +175,20 @@ def test_the_instrument_list_defaults_to_lsstcam_and_takes_a_list() -> None:
         ({"RUBINTV_GUIDE_PAGE_SIZE": "0"}, "page size"),
         ({"RUBINTV_GUIDE_POLL_INTERVAL_SECONDS": "0"}, "poll interval"),
         ({"RUBINTV_GUIDE_MAX_GAP_MINUTES": "inf"}, "infinity"),
+        # Text where a number belongs: refused as the settings are read.
+        ({"RUBINTV_GUIDE_PAGE_SIZE": "50k"}, "guide_page_size='50k'"),
+        (
+            {"RUBINTV_GUIDE_POLL_INTERVAL_SECONDS": "1m"},
+            "guide_poll_interval_seconds='1m'",
+        ),
+        ({"RUBINTV_GUIDE_MAX_GAP_MINUTES": ""}, "guide_max_gap_minutes=''"),
+        (
+            {"RUBINTV_BLOCK_NAMES_REFRESH_SECONDS": "daily"},
+            "block_names_refresh_seconds='daily'",
+        ),
+        # No pause between requests to Zephyr and Jira, or none ever due.
+        ({"RUBINTV_BLOCK_NAMES_REFRESH_SECONDS": "0"}, "refresh interval: 0.0"),
+        ({"RUBINTV_BLOCK_NAMES_REFRESH_SECONDS": "inf"}, "refresh interval: inf"),
     ],
 )
 def test_a_guide_setting_that_cannot_be_used_turns_off_the_guide_not_the_app(
@@ -143,10 +217,61 @@ def test_a_guide_setting_that_cannot_be_used_turns_off_the_guide_not_the_app(
         assert cfg["enabled"] is False and cfg["instruments"] == []
         assert app.get("/api/guide/lsstcam/blocks").status_code == 404
         assert app.get("/api/guide/programs").status_code == 200
+        # The names are still served, refreshed at an interval that works.
+        assert app.app.state.app_state.block_names._interval == 86400.0  # type: ignore[attr-defined]
 
     disabled = [kw for event, kw in errors if event == "guide.disabled"]
     assert len(disabled) == 1 and reason in str(disabled[0]["reason"])
     assert queries == []
+
+
+def test_two_unusable_guide_settings_are_both_given_as_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One the settings could not read, one the app refuses: correcting the
+    # first alone would only bring up the second at the next restart.
+    errors: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "lsst.ts.rubintv.app.log.error", lambda event, **kw: errors.append(kw)
+    )
+    monkeypatch.setenv("RUBINTV_GUIDE_PAGE_SIZE", "50k")
+    monkeypatch.setenv("RUBINTV_BLOCK_NAMES_REFRESH_SECONDS", "0")
+    with run_app(consdb_url="http://consdb.test/consdb/query") as app:
+        assert app.get("/api/guide").json()["enabled"] is False
+    (logged,) = errors
+    assert "guide_page_size='50k'" in str(logged["reason"])
+    assert "invalid block names refresh interval: 0.0" in str(logged["reason"])
+
+
+@pytest.mark.parametrize(
+    ("env", "ignored"),
+    [
+        ({"RUBINTV_GUIDE_PAGE_SIZE": "50k"}, "guide_page_size='50k'"),
+        ({"RUBINTV_BLOCK_NAMES_REFRESH_SECONDS": "-1"}, "refresh interval: -1.0"),
+    ],
+)
+def test_an_unusable_guide_setting_without_a_consdb_is_only_noted(
+    env: dict[str, str], ignored: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No guide was asked for, so none is off by mistake: the page stays
+    # hidden, as for any deployment without a ConsDB, and the log says
+    # which setting was passed over.
+    warnings: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "lsst.ts.rubintv.app.log.warning",
+        lambda event, **kw: warnings.append((event, kw)),
+    )
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    with run_app() as app:
+        cfg = app.get("/api/guide").json()
+        assert cfg["enabled"] is False
+        assert app.app.state.app_state.block_names._interval == 86400.0  # type: ignore[attr-defined]
+
+    noted = [kw for event, kw in warnings if event == "guide.disabled"]
+    assert len(noted) == 1 and noted[0]["reason"] == "no consdb_url configured"
+    assert ignored in str(noted[0]["ignored"])
 
 
 def test_blocks_are_served_once_the_sweep_completes(
