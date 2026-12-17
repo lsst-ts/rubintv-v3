@@ -287,6 +287,10 @@ class GuideConfigOut(BaseModel):
     day_start_utc_hour: int
     """UTC hour at which a day_obs row begins (the noon-UTC rollover)."""
     max_gap_minutes: float
+    error: str | None = None
+    """Set when a ConsDB is configured but the guide is off because one of
+    its settings can't be used: the setting and what was wrong with it.
+    ``None`` when the guide is on, and when it was never configured."""
 
 
 class NightOut(BaseModel):

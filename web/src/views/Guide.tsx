@@ -128,13 +128,32 @@ export function Guide() {
     return () => handle.dispose();
   }, [blockList, names, aliases, inst, dayStart]);
 
+  // Off because a setting can't be used: asked for, and not working, which
+  // someone can put right. Not the same as never configured, below.
+  if (config && !config.enabled && config.error) {
+    return (
+      <section className="guide-page">
+        <h1>Observing guide</h1>
+        <p className="guide-notice">
+          The observing guide is switched off on this deployment, because one
+          of its settings cannot be used:
+        </p>
+        <p className="guide-notice">
+          <code>{config.error}</code>
+        </p>
+        <p className="guide-notice">
+          It comes back once the setting is corrected and RubinTV is restarted.
+        </p>
+      </section>
+    );
+  }
   if (config && !config.enabled) {
     return (
       <section className="guide-page">
         <h1>Observing guide</h1>
         <p className="guide-notice">
-          The observing guide is not configured on this deployment: it has no
-          ConsDB endpoint, or one of its settings could not be used.
+          The observing guide is not configured on this deployment (no ConsDB
+          endpoint).
         </p>
       </section>
     );

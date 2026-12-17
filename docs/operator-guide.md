@@ -101,10 +101,12 @@ an empty instrument list, a `RUBINTV_GUIDE_SINCE` that is not a
 `YYYY-MM-DD` date, a poll interval, page size or names refresh interval of
 zero or less, a negative gap, and text where a number belongs
 (`RUBINTV_GUIDE_PAGE_SIZE=50k`). The pod logs `guide.disabled` as an
-error, naming the setting and its value, and `/guide` is hidden as if no
-ConsDB were configured. Correct the setting and restart the pod. Without a
-`RUBINTV_CONSDB_URL` there is no guide to switch off, and the setting is
-only noted in the log.
+error, naming the setting and its value. The Guide link stays on the Home
+page and in the menu, and `/guide` says the guide is switched off and
+gives the same reason, so the fault is seen where people look for the
+guide. Correct the setting and restart the pod. Without a
+`RUBINTV_CONSDB_URL` there is no guide to switch off: the link stays
+hidden and the setting is only noted in the log.
 
 The ConsDB pods accept in-cluster traffic from any namespace, so the
 in-cluster URL needs no secret. The block descriptions come from two
@@ -157,7 +159,7 @@ it in the pod's log.
 | `guide.enabled` | info | The guide is on: the `consdb_url` and the `instruments` it sweeps. |
 | `guide.disabled` | info | No `RUBINTV_CONSDB_URL`, so no guide. |
 | `guide.disabled` | warning | No `RUBINTV_CONSDB_URL`, and a guide setting that couldn't have been used (`ignored` names it and its value). Nothing is affected until a ConsDB is configured. |
-| `guide.disabled` | error | A guide setting can't be used (`reason` names it and its value), so the app is running without the guide. Correct the setting and restart the pod. |
+| `guide.disabled` | error | A guide setting can't be used (`reason` names it and its value), so the app is running without the guide, and `/guide` says so. Correct the setting and restart the pod. |
 | `guide.cache.loaded` | info | A warm start for an `instrument`: the `blocks` and `last_exposure_id` read from the cache. |
 | `guide.cache.skipped` | info | The cache is from an older release or another `RUBINTV_GUIDE_SINCE`, so the instrument is swept afresh. |
 | `guide.cache.load_failed` | error | The cache file couldn't be read (traceback attached); a cold start. |

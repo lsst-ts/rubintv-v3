@@ -65,7 +65,12 @@ class AppState:
     """Science-program key -> description, for the observing-block guide."""
     guide: GuideService | None = field(default=None)
     """Observing-block guide built from ConsDB; ``None`` when no ConsDB URL
-    is configured (the guide page is then hidden)."""
+    is configured (the guide page is then hidden), or when one is but a
+    guide setting can't be used."""
+    guide_error: str | None = field(default=None)
+    """What was wrong with the guide setting that left ``guide`` as
+    ``None`` though a ConsDB URL is configured; ``None`` otherwise. The
+    page then stays in the navigation and says the guide is switched off."""
     ready: bool = field(default=False)
     cache_enabled: bool = field(default=False)
     """Whether a disk cache is configured. When false, every restart is a

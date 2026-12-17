@@ -25,7 +25,9 @@ Thin readers over the ``GuideService`` (blocks per instrument, built from
 ConsDB) and the ``BlockNameService`` (program key -> description). When no
 ConsDB URL is configured the guide is disabled: ``/guide`` says so and the
 block endpoint answers 404 for every instrument, so the SPA can hide the
-page rather than show an empty timeline.
+page rather than show an empty timeline. A guide that is configured but
+has a setting it can't use is disabled in the same way, and ``/guide``
+gives the reason as ``error``, so the SPA can keep the page and say so.
 """
 
 from __future__ import annotations
@@ -99,6 +101,7 @@ def guide_config(state: AppState = Depends(get_app_state)) -> GuideConfigOut:
         ),
         day_start_utc_hour=DAY_START_UTC_HOUR,
         max_gap_minutes=state.settings.guide_max_gap_minutes,
+        error=state.guide_error,
     )
 
 

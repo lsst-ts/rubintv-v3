@@ -2328,6 +2328,17 @@
           "max_gap_minutes": {
             "type": "number",
             "title": "Max Gap Minutes"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
           }
         },
         "type": "object",

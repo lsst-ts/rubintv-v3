@@ -5,7 +5,7 @@ import { queryKeys } from "../lib/liveQuery";
 import { STALE } from "../lib/queryClient";
 import { usePageTitle } from "../lib/usePageTitle";
 import { useSubapps } from "../lib/useSubapps";
-import { useGuideConfig } from "../lib/useGuide";
+import { useGuideLink } from "../lib/useGuide";
 import { NavMenu } from "../components/NavMenu";
 import { RubinMark } from "../components/RubinMark";
 import type { LocationSummary } from "../lib/types";
@@ -50,7 +50,7 @@ export function Home() {
     staleTime: STALE.config,
   });
   const subapps = useSubapps();
-  const guideEnabled = useGuideConfig()?.enabled ?? false;
+  const showGuide = useGuideLink();
 
   const locations = data ?? [];
 
@@ -139,7 +139,7 @@ export function Home() {
               <div className="loc-label">redis · worker health</div>
             </Link>
           )}
-          {guideEnabled && (
+          {showGuide && (
             <Link className="loc-card" to="/guide">
               <div className="loc-card-top">
                 <span className="loc-name">Observing guide</span>

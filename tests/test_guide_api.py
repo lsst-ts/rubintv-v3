@@ -63,6 +63,7 @@ def test_guide_is_disabled_without_a_consdb_url() -> None:
     with run_app() as app:
         cfg = app.get("/api/guide").json()
         assert cfg["enabled"] is False and cfg["instruments"] == []
+        assert cfg["error"] is None  # never configured, which is no error
         assert cfg["day_start_utc_hour"] == 12
         assert app.get("/api/guide/lsstcam/blocks").status_code == 404
         names = app.get("/api/guide/programs").json()
@@ -215,13 +216,16 @@ def test_a_guide_setting_that_cannot_be_used_turns_off_the_guide_not_the_app(
         assert app.get("/api/health/live").status_code == 200
         cfg = app.get("/api/guide").json()
         assert cfg["enabled"] is False and cfg["instruments"] == []
+        # The page is told why, to say the guide is off by mistake.
+        assert reason in cfg["error"]
         assert app.get("/api/guide/lsstcam/blocks").status_code == 404
         assert app.get("/api/guide/programs").status_code == 200
         # The names are still served, refreshed at an interval that works.
         assert app.app.state.app_state.block_names._interval == 86400.0  # type: ignore[attr-defined]
 
     disabled = [kw for event, kw in errors if event == "guide.disabled"]
-    assert len(disabled) == 1 and reason in str(disabled[0]["reason"])
+    assert len(disabled) == 1
+    assert disabled[0]["reason"] == f"unusable guide setting: {cfg['error']}"
     assert queries == []
 
 
@@ -230,17 +234,12 @@ def test_two_unusable_guide_settings_are_both_given_as_the_reason(
 ) -> None:
     # One the settings could not read, one the app refuses: correcting the
     # first alone would only bring up the second at the next restart.
-    errors: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        "lsst.ts.rubintv.app.log.error", lambda event, **kw: errors.append(kw)
-    )
     monkeypatch.setenv("RUBINTV_GUIDE_PAGE_SIZE", "50k")
     monkeypatch.setenv("RUBINTV_BLOCK_NAMES_REFRESH_SECONDS", "0")
     with run_app(consdb_url="http://consdb.test/consdb/query") as app:
-        assert app.get("/api/guide").json()["enabled"] is False
-    (logged,) = errors
-    assert "guide_page_size='50k'" in str(logged["reason"])
-    assert "invalid block names refresh interval: 0.0" in str(logged["reason"])
+        error = app.get("/api/guide").json()["error"]
+    assert "guide_page_size='50k'" in error
+    assert "invalid block names refresh interval: 0.0" in error
 
 
 @pytest.mark.parametrize(
@@ -266,7 +265,7 @@ def test_an_unusable_guide_setting_without_a_consdb_is_only_noted(
 
     with run_app() as app:
         cfg = app.get("/api/guide").json()
-        assert cfg["enabled"] is False
+        assert cfg["enabled"] is False and cfg["error"] is None
         assert app.app.state.app_state.block_names._interval == 86400.0  # type: ignore[attr-defined]
 
     noted = [kw for event, kw in warnings if event == "guide.disabled"]
@@ -306,7 +305,7 @@ def test_blocks_are_served_once_the_sweep_completes(
         guide_poll_interval_seconds=3600,
     ) as app:
         cfg = app.get("/api/guide").json()
-        assert cfg["enabled"]
+        assert cfg["enabled"] and cfg["error"] is None
         assert [i["name"] for i in cfg["instruments"]] == ["lsstcam", "latiss"]
         lsstcam = cfg["instruments"][0]
         # The test site's one location carries an lsstcam camera.

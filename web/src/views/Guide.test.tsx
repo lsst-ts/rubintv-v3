@@ -445,7 +445,20 @@ describe("how often the blocks are asked for", () => {
 test("explains when the guide is not configured", async () => {
   mockApi({ config: { ...config, enabled: false, instruments: [] } });
   renderGuide();
-  expect(await screen.findByText(/not configured/)).toBeDefined();
+  expect(await screen.findByText(/not configured on this deployment \(no ConsDB endpoint\)/)).toBeDefined();
+  expect(screen.queryByText(/switched off/)).toBeNull();
+});
+
+test("says the guide is switched off, and why, when a setting can't be used", async () => {
+  // Configured, so not "not configured": someone asked for the guide here
+  // and a setting stopped it. The page names the setting.
+  const error = "invalid guide start day: '2025/04/01' is not a YYYY-MM-DD date";
+  mockApi({ config: { ...config, enabled: false, instruments: [], error } });
+  renderGuide();
+  expect(await screen.findByText(/switched off on this deployment/)).toBeDefined();
+  expect(screen.getByText(error).tagName).toBe("CODE");
+  expect(screen.getByText(/once the setting is corrected/)).toBeDefined();
+  expect(screen.queryByText(/not configured/)).toBeNull();
 });
 
 test("an unknown instrument in the URL is reported", async () => {

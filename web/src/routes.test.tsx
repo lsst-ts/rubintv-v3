@@ -125,10 +125,19 @@ test("a multi-location deployment shows the grouped landing", async () => {
 });
 
 // The guide is reached from Home's Apps section and from the nav menu, and
-// both offer it only when the deployment has a ConsDB to build it from.
-test.each([{ enabled: true }, { enabled: false }])(
-  "Home and the menu link to the guide only when it's enabled ($enabled)",
-  async ({ enabled }) => {
+// both offer it only when the deployment has a ConsDB to build it from. One
+// that has, but with a guide setting that can't be used, keeps the links:
+// the page they lead to says the guide is switched off, where a missing link
+// would read as a deployment that never had one.
+test.each([
+  { state: "enabled", enabled: true, error: null, offered: true },
+  { state: "not configured", enabled: false, error: null, offered: false },
+  // A backend from before the field existed sends no error at all.
+  { state: "not configured, by an older backend", enabled: false, error: undefined, offered: false },
+  { state: "off for a setting", enabled: false, error: "invalid guide page size: 0", offered: true },
+])(
+  "Home and the menu link to the guide when it's enabled, or off only for a setting ($state)",
+  async ({ enabled, error, offered }) => {
     globalThis.fetch = ((input: RequestInfo | URL) => {
       const url = String(input);
       const body = url.endsWith("/api/locations")
@@ -137,7 +146,7 @@ test.each([{ enabled: true }, { enabled: false }])(
             { name: "base-usdf", title: "Base" },
           ]
         : url.endsWith("/api/guide")
-          ? { enabled, instruments: [], day_start_utc_hour: 12, max_gap_minutes: 15 }
+          ? { enabled, error, instruments: [], day_start_utc_hour: 12, max_gap_minutes: 15 }
           : { camera_groups: [], has_cluster_status: false };
       return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
     }) as unknown as typeof fetch;
@@ -159,7 +168,7 @@ test.each([{ enabled: true }, { enabled: false }])(
     expect(await screen.findByText("Summit")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Menu" }));
 
-    const href = enabled ? "/guide" : null;
+    const href = offered ? "/guide" : null;
     const card = screen.queryByRole("link", { name: /^Observing guide/ });
     expect(card?.getAttribute("href") ?? null).toBe(href);
     const item = screen.queryByRole("menuitem", { name: "Observing guide" });

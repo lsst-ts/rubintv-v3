@@ -880,6 +880,8 @@ export interface components {
             day_start_utc_hour: number;
             /** Max Gap Minutes */
             max_gap_minutes: number;
+            /** Error */
+            error?: string | null;
         };
         /**
          * GuideInstrumentOut

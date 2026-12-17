@@ -94,8 +94,11 @@ def _resolve_models_path(configured: Path | None) -> Path:
         return path
 
 
-def _build_guide(settings: Settings) -> tuple[BlockNameService, GuideService | None]:
-    """The observing-block guide's two services.
+def _build_guide(
+    settings: Settings,
+) -> tuple[BlockNameService, GuideService | None, str | None]:
+    """The observing-block guide's two services, and why there is no guide
+    when a setting is the reason.
 
     The block names always exist (a snapshot ships in the package); the
     ConsDB-backed guide itself only when ``RUBINTV_CONSDB_URL`` is set, and
@@ -112,7 +115,9 @@ def _build_guide(settings: Settings) -> tuple[BlockNameService, GuideService | N
     date, a page size of zero), or a names refresh interval that would
     leave no pause between requests to Zephyr and Jira. This is called
     from the lifespan, where an exception stops the pod, and with it
-    every camera page, over a feature the site can do without.
+    every camera page, over a feature the site can do without. What was
+    wrong is returned, for the page to say that the guide is off by
+    mistake and not by choice.
     """
     problems = [settings.guide_setting_error]
     refresh = settings.block_names_refresh_seconds
@@ -122,6 +127,7 @@ def _build_guide(settings: Settings) -> tuple[BlockNameService, GuideService | N
     problem = "; ".join(p for p in problems if p)
 
     guide: GuideService | None = None
+    error: str | None = None
     if settings.consdb_url:
         try:
             if problem:
@@ -139,7 +145,8 @@ def _build_guide(settings: Settings) -> tuple[BlockNameService, GuideService | N
             )
         except (ValueError, OverflowError) as exc:
             # OverflowError: timedelta's, for a gap too large to hold.
-            log.error("guide.disabled", reason=f"unusable guide setting: {exc}")
+            error = str(exc)
+            log.error("guide.disabled", reason=f"unusable guide setting: {error}")
         else:
             log.info(
                 "guide.enabled",
@@ -164,7 +171,7 @@ def _build_guide(settings: Settings) -> tuple[BlockNameService, GuideService | N
         refresh_interval=refresh,
         programs=guide.programs if guide else None,
     )
-    return block_names, guide
+    return block_names, guide, error
 
 
 @asynccontextmanager
@@ -231,7 +238,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     controls = ControlStore()
     detectors = DetectorStore()
     ws_service = WsService(store, metadata, controls, detectors)
-    block_names, guide = _build_guide(settings)
+    block_names, guide, guide_error = _build_guide(settings)
     state = AppState(
         settings=settings,
         models=models,
@@ -244,6 +251,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ws=ws_service,
         block_names=block_names,
         guide=guide,
+        guide_error=guide_error,
         cache_enabled=cache.enabled,
         warm_start=warm_start,
     )
