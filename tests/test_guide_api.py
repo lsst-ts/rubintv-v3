@@ -203,11 +203,12 @@ def test_a_guide_setting_that_cannot_be_used_turns_off_the_guide_not_the_app(
         "lsst.ts.rubintv.app.log.error", lambda event, **kw: errors.append((event, kw))
     )
     queries: list[str] = []
-    monkeypatch.setattr(
-        consdb.ConsDbClient,
-        "query_sync",
-        lambda self, sql: queries.append(sql) or QueryResult(COLUMNS, []),
-    )
+
+    def no_rows(self: consdb.ConsDbClient, sql: str) -> QueryResult:
+        queries.append(sql)
+        return QueryResult(COLUMNS, [])
+
+    monkeypatch.setattr(consdb.ConsDbClient, "query_sync", no_rows)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
 
