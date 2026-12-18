@@ -323,9 +323,14 @@ class GuideBlocksOut(BaseModel):
     instrument: str
     blocks: list[BlockOut]
     loading: bool
-    """True until the first sweep has caught up with ConsDB."""
+    """True until there are blocks to show: the first read of ConsDB has
+    finished, or a cache was loaded in its place."""
     updated_at: datetime | None
-    last_exposure_id: int
+    """When the blocks last changed."""
+    checked_at: datetime | None
+    """When ConsDB was last read successfully, changed or not. The page
+    warns when this falls behind, which is how a guide that has stopped
+    is told from a quiet day."""
     exposures: int
     error: str | None
     """Why the last poll failed, if it did; the blocks are still served."""

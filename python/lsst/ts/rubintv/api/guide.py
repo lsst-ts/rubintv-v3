@@ -131,7 +131,7 @@ def guide_blocks(
         blocks=[BlockOut(**b.to_dict()) for b in guide.blocks()],
         loading=not guide.swept,
         updated_at=guide.updated_at,
-        last_exposure_id=guide.last_exposure_id,
+        checked_at=guide.checked_at,
         exposures=guide.exposures_seen,
         error=guide.error,
     )

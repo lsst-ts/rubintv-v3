@@ -7,7 +7,7 @@ import { STALE } from "../lib/queryClient";
 import { fillTemplate, hasImageViewer, isDevInstance } from "../lib/links";
 import { SEQ_COL, filtersToSeqFilter } from "../lib/filters";
 import { usePageTitle } from "../lib/usePageTitle";
-import { useGuideConfig } from "../lib/useGuide";
+import { fmtGuideTime, guideIsBehind, useGuideConfig, useNow } from "../lib/useGuide";
 import { renderGuide } from "../guide/timeline";
 import type { GuideBlockDatum, GuideLink, GuideNight } from "../guide/timeline";
 import type { GuideInstrumentOut } from "../lib/types";
@@ -70,12 +70,6 @@ function rangeHrefFor(inst: GuideInstrumentOut, night: GuideNight): string | nul
   return `${page}&seq_filter=${seqFilter}`;
 }
 
-function fmtUpdated(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-}
-
 export function Guide() {
   const { instrument: param } = useParams();
   const config = useGuideConfig();
@@ -104,6 +98,7 @@ export function Guide() {
     staleTime: STALE.calendar,
   });
 
+  const now = useNow(30_000);
   const rootRef = useRef<HTMLDivElement>(null);
   // react-query shares unchanged sub-objects between refetches, so `blockList`
   // keeps its identity while the blocks are the same and the chart (with its
@@ -171,6 +166,11 @@ export function Guide() {
   }
 
   const status = blocks.data;
+  // No error, yet ConsDB has not been read for some minutes: the backend has
+  // gone quiet. Without this the page would go on saying "updated <the last
+  // time anything changed>", as it does through a quiet afternoon.
+  const behind =
+    !!status && !status.loading && !status.error && guideIsBehind(status.checked_at, now);
   return (
     <section className="guide-page" ref={rootRef}>
       <header className="guide-header">
@@ -207,15 +207,24 @@ export function Guide() {
               <span className="guide-pill-detail">{status.error}</span>
             </span>
           )}
+          {/* Any failed read, not only an unreachable ConsDB, so the reason
+              is given in the backend's words. */}
           {status && !status.loading && status.error && (
             <span className="guide-pill guide-pill--warn" title={status.error}>
-              ConsDB unreachable — showing last known blocks
+              Showing last known blocks —{" "}
+              <span className="guide-pill-detail">{status.error}</span>
             </span>
           )}
-          {status && !status.loading && !status.error && (
+          {behind && (
+            <span className="guide-pill guide-pill--warn">
+              Showing last known blocks — ConsDB not read since{" "}
+              {fmtGuideTime(status.checked_at)}
+            </span>
+          )}
+          {status && !status.loading && !status.error && !behind && (
             <span className="guide-pill">
               {status.blocks.length.toLocaleString()} blocks · updated{" "}
-              {fmtUpdated(status.updated_at) || "never"}
+              {fmtGuideTime(status.updated_at) || "never"}
             </span>
           )}
         </div>

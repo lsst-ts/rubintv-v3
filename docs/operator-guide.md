@@ -82,16 +82,45 @@ comes up without the sub-app and logs why.
 run of exposures drawn as a block per observing night. It needs
 `RUBINTV_CONSDB_URL`. On startup the app sweeps `cdb_<instrument>.exposure`
 from `RUBINTV_GUIDE_SINCE` in `RUBINTV_GUIDE_PAGE_SIZE` pages (the page
-shows "Sweeping ConsDB…" until it catches up), then polls for newer
-exposures every `RUBINTV_GUIDE_POLL_INTERVAL_SECONDS`. The grouped blocks
+shows "Sweeping ConsDB…" until it catches up), then polls every
+`RUBINTV_GUIDE_POLL_INTERVAL_SECONDS`. The grouped blocks
 are persisted under `RUBINTV_CACHE_DIR/guide/` so a restart is warm (a
 cache in an older release's format is skipped, logging
 `guide.cache.skipped`, and swept afresh; a directory that can't be created
 there, such as the default `/scratch` on a pod without the PVC, means no
-cache, after a single `guide.cache.disabled` warning); a ConsDB outage keeps
-serving the last blocks with a warning pill. An error during the first
-sweep (a wrong URL or token, ConsDB down at start) shows on the page too,
+cache, after a single `guide.cache.disabled` warning). An error during the
+first sweep (a wrong URL or token, ConsDB down at start) shows on the page,
 as "Sweep stalled at N exposures, retrying" with ConsDB's message.
+
+What a poll reads, and how soon a change in ConsDB shows:
+
+- **The newest two nights** ConsDB holds are read again, whole, on every
+  poll and regrouped. A row that arrives late, a program corrected
+  afterwards, shutter times filled in or a row deleted shows within a
+  minute.
+- **The nights before those** are read once, then again from the start once
+  a day, and the new reading replaces the old only if all of it succeeded.
+  A change to an older night shows within a day.
+- **Nothing is kept of how far the reading got.** Rows are taken by
+  `day_obs` and `seq_num`, so an exposure whose id sorts above the rest (a
+  non-OCS controller's) is read like any other. A row that can't be read
+  (a time in a form ConsDB doesn't usually send) is left out and logged as
+  `guide.rows.rejected`; the rows after it are still read.
+- "Newest" follows the data, not the clock, so a test stand replaying older
+  nights has its newest two re-read just the same. There, an exposure added
+  to a night older than those shows at the daily read.
+
+When a poll fails, for any reason, the last blocks stay up and the page
+says "Showing last known blocks" with the reason. If no poll has succeeded
+for five minutes and none has reported a failure, it says "ConsDB not read
+since" with the time.
+
+The cache is two files an instrument: `<instrument>.json`, the nights
+before the newest two (a few MB, written when the daily read finishes or
+a new night begins), and `<instrument>.recent.json`, the newest two
+nights' blocks (a few kB, written when they change). Neither can make the
+guide wrong for longer than a day: deleting them only costs the next start
+a full read.
 
 A guide setting that can't be used turns the guide off and leaves the rest
 of the app running; none of them can stop the app at startup. That covers
@@ -160,15 +189,16 @@ it in the pod's log.
 | `guide.disabled` | info | No `RUBINTV_CONSDB_URL`, so no guide. |
 | `guide.disabled` | warning | No `RUBINTV_CONSDB_URL`, and a guide setting that couldn't have been used (`ignored` names it and its value). Nothing is affected until a ConsDB is configured. |
 | `guide.disabled` | error | A guide setting can't be used (`reason` names it and its value), so the app is running without the guide, and `/guide` says so. Correct the setting and restart the pod. |
-| `guide.cache.loaded` | info | A warm start for an `instrument`: the `blocks` and `last_exposure_id` read from the cache. |
-| `guide.cache.skipped` | info | The cache is from an older release or another `RUBINTV_GUIDE_SINCE`, so the instrument is swept afresh. |
+| `guide.cache.loaded` | info | A warm start for an `instrument`: the `blocks` read from the cache, and when its older nights were read (`swept_at`). |
+| `guide.cache.skipped` | info | The cache is from an older release, another `RUBINTV_GUIDE_SINCE` or another `RUBINTV_GUIDE_MAX_GAP_MINUTES`, so the instrument is swept afresh. |
 | `guide.cache.load_failed` | error | The cache file couldn't be read (traceback attached); a cold start. |
 | `guide.cache.disabled` | warning | The cache directory couldn't be created (`dir`, `error`), so the guide runs without a cache. Logged once. |
-| `guide.cache.write_failed` | warning | Writing the cache failed (`path`, `error`); retried after the next poll. |
+| `guide.cache.write_failed` | warning | Writing the cache failed (`path`, `error`). Retried after each poll, and logged once until a write succeeds. |
 | `guide.page` | debug | A page of `rows` read from ConsDB. |
-| `guide.swept` | info | An `instrument`'s first sweep caught up (`blocks`, `exposures`) and "Sweeping ConsDB…" clears. |
+| `guide.swept` | info | An `instrument`'s older nights (those `before` a day_obs) were read from the start: `blocks`, `exposures`. At startup without a cache, then once a day. |
+| `guide.rows.rejected` | warning | `rows` of the newest two nights couldn't be read as exposures and were left out; `first` is one of them (its exposure id and what was wrong). Logged when the count changes, not on every poll. |
 | `guide.consdb.error` | warning | A ConsDB query failed (`error`, e.g. `ConsDB HTTP 401`). The page shows it (during the first sweep as "Sweep stalled…"), keeps serving the last blocks, and the next poll retries. |
-| `guide.poll.error` | error | A poll failed unexpectedly (traceback attached); retried at the next interval. |
+| `guide.poll.error` | error | A poll failed for a reason that is not ConsDB being unreachable (traceback attached). The page shows "the guide could not be updated" with the error's class; retried at the next interval. |
 | `token.unreadable` | warning | A token file (`path`) couldn't be read, so what it gates runs without it: the ConsDB token, the Zephyr token or the Jira credential. |
 | `blocknames.zephyr.connected` | info | A Zephyr refresh worked: `count` test cases, and the token's identity. |
 | `blocknames.jira.connected` | info | A Jira refresh worked: `count` issues, and the account. |
@@ -229,9 +259,9 @@ token:
    should not show `guide.disabled`. The first start with an empty cache
    sweeps every exposure since `RUBINTV_GUIDE_SINCE`, a few hundred thousand
    rows for LSSTCam, and `/guide` shows "Sweeping ConsDB…" with a running
-   count until it catches up. Later starts load the cache and fetch only
-   newer exposures. For a quicker first sweep, set `RUBINTV_GUIDE_SINCE` to
-   a recent date.
+   count until it catches up. Later starts load the cache and read only
+   the newest two nights, unless the cache's older nights are a day old.
+   For a quicker first sweep, set `RUBINTV_GUIDE_SINCE` to a recent date.
 
 No VPN or sshuttle tunnel is needed: the RSP is public HTTPS, unlike the
 USDF S3 endpoints. The dev RSP's ConsDB is a replica, so it can lag

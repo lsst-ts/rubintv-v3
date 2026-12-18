@@ -2276,9 +2276,17 @@
             ],
             "title": "Updated At"
           },
-          "last_exposure_id": {
-            "type": "integer",
-            "title": "Last Exposure Id"
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
           },
           "exposures": {
             "type": "integer",
@@ -2302,7 +2310,7 @@
           "blocks",
           "loading",
           "updated_at",
-          "last_exposure_id",
+          "checked_at",
           "exposures",
           "error"
         ],

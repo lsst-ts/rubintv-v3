@@ -61,7 +61,8 @@ const blocks: GuideBlocksOut = {
   ],
   loading: false,
   updated_at: "2025-04-13T03:00:00Z",
-  last_exposure_id: 2025041200052,
+  // ConsDB was read a moment ago: the guide is current.
+  checked_at: new Date().toISOString(),
   exposures: 43,
   error: null,
 };
@@ -369,11 +370,43 @@ test("lists the instruments when there is more than one, marking the current one
   expect(links[1].getAttribute("href")).toBe("/guide/latiss");
 });
 
-test("says when ConsDB is unreachable and the blocks are the last known", async () => {
-  mockApi({ blocks: { ...blocks, error: "ConsDB unreachable: timed out" } });
+test("says why when a read fails and the blocks are the last known", async () => {
+  // Whatever failed, in the backend's words: not every failure is an
+  // unreachable ConsDB.
+  const error = "the guide could not be updated (KeyError)";
+  mockApi({ blocks: { ...blocks, error } });
   renderGuide();
-  const pill = await screen.findByText(/ConsDB unreachable — showing last known blocks/);
-  expect(pill.getAttribute("title")).toBe("ConsDB unreachable: timed out");
+  const pill = await screen.findByText(/Showing last known blocks —/);
+  expect(pill.getAttribute("title")).toBe(error);
+  expect(pill.querySelector(".guide-pill-detail")!.textContent).toBe(error);
+  expect(screen.queryByText(/blocks · updated/)).toBeNull();
+});
+
+test("says when ConsDB has not been read for a while, though nothing failed", async () => {
+  // A backend that has gone quiet: no error, and no successful read for
+  // more than five minutes. "updated <when the blocks last changed>" would
+  // read the same as it does on a quiet afternoon.
+  const checked = new Date(Date.now() - 6 * 60_000).toISOString();
+  mockApi({ blocks: { ...blocks, checked_at: checked } });
+  renderGuide();
+  const pill = await screen.findByText(/ConsDB not read since/);
+  expect(pill.textContent).toContain(checked.slice(0, 16).replace("T", " ") + " UTC");
+  expect(screen.queryByText(/blocks · updated/)).toBeNull();
+});
+
+test("a guide read within the last few minutes, or not read yet, is not called behind", async () => {
+  const recent = new Date(Date.now() - 4 * 60_000).toISOString();
+  mockApi({ blocks: { ...blocks, checked_at: recent } });
+  const first = renderGuide();
+  expect(await screen.findByText(/2 blocks · updated 2025-04-13 03:00 UTC/)).toBeDefined();
+  expect(screen.queryByText(/not read since/)).toBeNull();
+  first.unmount();
+
+  // From a cache, before the first read of this run has finished.
+  mockApi({ blocks: { ...blocks, checked_at: null } });
+  renderGuide();
+  expect(await screen.findByText(/2 blocks · updated/)).toBeDefined();
+  expect(screen.queryByText(/not read since/)).toBeNull();
 });
 
 test("shows the sweep progress while the backend is still loading", async () => {

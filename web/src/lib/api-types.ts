@@ -860,8 +860,8 @@ export interface components {
             loading: boolean;
             /** Updated At */
             updated_at: string | null;
-            /** Last Exposure Id */
-            last_exposure_id: number;
+            /** Checked At */
+            checked_at: string | null;
             /** Exposures */
             exposures: number;
             /** Error */

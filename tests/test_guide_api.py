@@ -38,7 +38,7 @@ from moto import mock_aws
 from pydantic import ValidationError
 
 from tests.conftest import CONFIG_PATH, TEST_BUCKET, PrefixedTestClient
-from tests.test_guide import COLUMNS, row
+from tests.test_guide import COLUMNS, FakeConsDb, row
 
 
 @contextmanager
@@ -283,17 +283,13 @@ def test_blocks_are_served_once_the_sweep_completes(
         row(3, "BLOCK-T2", 40),
         row(1, "BLOCK-T2", 41, day_obs=20250412),  # over the rollover
     ]
-    seen: list[str] = []
+    # Each instrument reads in its own task, querying from a thread, so the
+    # two instruments' queries arrive in any order: each has its own ConsDB.
+    fakes = {"cdb_lsstcam.": FakeConsDb(rows), "cdb_latiss.": FakeConsDb([])}
 
     def fake_query(self: consdb.ConsDbClient, sql: str) -> QueryResult:
-        seen.append(sql)
-        # Each instrument sweeps in its own task, querying from a thread, so
-        # the two instruments' queries arrive in any order. Answer lsstcam's
-        # first query, counting only lsstcam's (its one task sends them in
-        # turn), not whichever query happened to come first.
-        lsstcam_queries = [s for s in seen if "cdb_lsstcam." in s]
-        first_lsstcam_page = lsstcam_queries == [sql]
-        return QueryResult(COLUMNS, rows if first_lsstcam_page else [])
+        (fake,) = (f for schema, f in fakes.items() if schema in sql)
+        return fake.query_sync(sql)
 
     monkeypatch.setattr(consdb.ConsDbClient, "query_sync", fake_query)
     token = tmp_path / "token"
@@ -341,10 +337,14 @@ def test_blocks_are_served_once_the_sweep_completes(
             {"day_obs": 20250412, "seq_num_0": 1, "seq_num_1": 1},
         ]
         assert body["exposures"] == 4
+        # When ConsDB was last read, and when that last changed anything.
+        assert body["checked_at"] and body["updated_at"]
+        assert "last_exposure_id" not in body  # nothing is carried on from
         assert app.get("/api/guide/latiss/blocks").status_code == 200
         assert app.get("/api/guide/nope/blocks").status_code == 404
-    assert any("cdb_lsstcam.exposure" in s for s in seen)
-    assert any("cdb_latiss.exposure" in s for s in seen)
+
+    # Each instrument was asked for from its own schema.
+    assert fakes["cdb_lsstcam."].queries and fakes["cdb_latiss."].queries
 
 
 def test_an_instrument_with_no_camera_is_served_without_links(
@@ -352,8 +352,10 @@ def test_an_instrument_with_no_camera_is_served_without_links(
 ) -> None:
     # ConsDB's lsstcomcam has no RubinTV camera of that name (nor an alias),
     # so its blocks are served but there is no camera page to link them to.
+    empty = FakeConsDb([])
+
     def fake_query(self: consdb.ConsDbClient, sql: str) -> QueryResult:
-        return QueryResult(COLUMNS, [])
+        return empty.query_sync(sql)
 
     monkeypatch.setattr(consdb.ConsDbClient, "query_sync", fake_query)
 
