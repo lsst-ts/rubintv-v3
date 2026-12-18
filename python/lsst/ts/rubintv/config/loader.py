@@ -148,19 +148,17 @@ def _repeated(names: Iterable[str]) -> list[str]:
     return sorted(again)
 
 
-def load_models(path: Path, *, site: str | None = None) -> Models:
+def load_models(path: Path, *, site: str) -> Models:
     """Parse and validate the config YAML at ``path`` into :class:`Models`.
 
     Args:
         path: Path to the YAML file.
-        site: Optional site name. If the YAML defines a
+        site: The deployment's site name. If the YAML defines a
             ``bucket_configurations`` map, the loaded locations are filtered
-            to those exposed to this site. ``None`` means *no filtering*
-            (every location in the YAML is loaded); for back-compat with
-            configs that don't declare ``bucket_configurations`` this is
-            also a no-op. The site's ``admin_for`` list, a ``"*"`` (any
-            authenticated user) included, becomes every loaded location's
-            ``admin_users`` as written.
+            to those exposed to this site; a config that doesn't declare
+            one is loaded whole (back-compat). The site's ``admin_for``
+            list, a ``"*"`` (any authenticated user) included, becomes
+            every loaded location's ``admin_users`` as written.
 
     Raises:
         ConfigError: If the file is missing, malformed, or references a
@@ -405,16 +403,14 @@ def _check_location_names(
 
 
 def _site_locations(
-    bucket_configurations: dict[str, list[str]], site: str | None
+    bucket_configurations: dict[str, list[str]], site: str
 ) -> set[str] | None:
     """Return the set of location names visible to ``site``.
 
     ``None`` means 'no filter' — used when the YAML doesn't declare
-    ``bucket_configurations`` at all (back-compat) or when no site is given.
+    ``bucket_configurations`` at all (back-compat).
     """
     if not bucket_configurations:
-        return None
-    if site is None:
         return None
     if site not in bucket_configurations:
         raise ConfigError(
@@ -435,10 +431,10 @@ def _parse_locations(
     rows: list[dict[str, Any]],
     cameras: dict[str, Camera],
     admin_for: dict[str, list[str]],
-    site: str | None,
+    site: str,
 ) -> list[Location]:
     locations: list[Location] = []
-    site_admins = admin_for.get(site, []) if site else []
+    site_admins = admin_for.get(site, [])
     for row in rows:
         body = _normalise_location(row)
         what = f"location {body.get('name')!r}"

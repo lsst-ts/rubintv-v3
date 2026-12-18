@@ -154,7 +154,7 @@ export function pushRawLiveFrame(data: string): void {
 }
 
 // Drop sockets from prior tests so each test sees only its own connection.
-export function resetLiveSockets(): void {
+function resetLiveSockets(): void {
   StubWebSocket.instances = [];
 }
 

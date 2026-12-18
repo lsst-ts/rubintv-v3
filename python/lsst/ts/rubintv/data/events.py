@@ -80,14 +80,13 @@ class ObjectEvent:
     ``etag`` is what the source reported, if anything, with or without its
     quotes. The store looks at it only for objects rewritten in place
     (``metadata.json`` and the night report); everything else is indexed by
-    presence. ``size`` is unset by ``S3Poller`` and unused.
+    presence.
     """
 
     kind: ObjectKind
     location: str
     key: str
     etag: str | None = None
-    size: int | None = None
 
 
 # The kinds of data a StoreChange can concern. Used to scope notification

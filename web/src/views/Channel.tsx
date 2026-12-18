@@ -34,7 +34,7 @@ import {
   ChevronDownIcon,
 } from "../components/Icons";
 import { LiveBadge, useLiveWord } from "../components/LiveBadge";
-import { PerDayChannel } from "./PerDayChannel";
+import { PerDayChannel, VIDEO_EXTS } from "./PerDayChannel";
 import { ProxiedImg, ProxiedVideo } from "../components/ProxiedMedia";
 
 // How long a live view waits for one frame to load off screen before it
@@ -170,8 +170,7 @@ function SeqChannel({ live }: { live: boolean }) {
       `image.${fileExtFor(s)}`,
     );
 
-  const isVideoFor = (s: number) =>
-    ["mp4", "webm", "mov"].includes(fileExtFor(s));
+  const isVideoFor = (s: number) => VIDEO_EXTS.includes(fileExtFor(s));
 
   // In live mode the payload can advance to a new seq before its image has
   // finished downloading and painting. If we showed the new seq immediately,

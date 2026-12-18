@@ -29,7 +29,9 @@ import { ProxiedImg, ProxiedVideo } from "../components/ProxiedMedia";
 //     refreshes the calendar, so the next night's movie replaces it in place.
 //     Picking a night links to the fixed URL, dropping out of live mode.
 
-const VIDEO_EXTS = ["mp4", "webm", "mov"];
+// The file extensions drawn as a movie, here and in the other views of a
+// channel.
+export const VIDEO_EXTS = ["mp4", "webm", "mov"];
 
 export function PerDayChannel({ live }: { live: boolean }) {
   const { location = "", camera = "", channel = "" } = useParams();

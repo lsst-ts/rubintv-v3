@@ -8,7 +8,7 @@
 // The block is absent when Vite's dev server serves index.html (and under
 // vitest); callers fall back to the dev-server defaults then.
 
-export type DeploymentEnv = "prod" | "dev";
+type DeploymentEnv = "prod" | "dev";
 
 export interface Deployment {
   prefix?: string;

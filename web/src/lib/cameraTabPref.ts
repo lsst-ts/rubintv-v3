@@ -22,7 +22,7 @@
 
 const KEY = "rubintv.cameraTab";
 
-export type CameraTabPref = "table" | "channels";
+type CameraTabPref = "table" | "channels";
 
 function read(storage: Storage): CameraTabPref | null {
   const value = storage.getItem(KEY);

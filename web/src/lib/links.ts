@@ -16,7 +16,7 @@
 
 import { DEPLOYMENT, type Deployment } from "./deployment";
 
-export interface LinkContext {
+interface LinkContext {
   siteLocation?: string;
   controller?: string;
   isDevInstance?: boolean;
@@ -73,7 +73,7 @@ export function isDevInstance(): boolean {
 //   ci        — the GitHub-Actions site ("gha")
 //   test      — the integration-test site
 //   prod      — a real deployment; no strip
-export type InstanceEnv = "localhost" | "dev" | "ci" | "test" | "prod";
+type InstanceEnv = "localhost" | "dev" | "ci" | "test" | "prod";
 
 // Backend sites (RAPID_ANALYSIS_LOCATION) that are not production. Native prod sites
 // (summit, usdf-k8s, base, tucson) are absent, so they map to "prod".

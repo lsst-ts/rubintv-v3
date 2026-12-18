@@ -136,7 +136,7 @@ def test_locked_columns_inherited_via_metadata_from(tmp_path: Path) -> None:
         "  src: [Retrieval fails]\n"
         "  dst: [Retrieval fails, Other]\n"
     )
-    models = load_models(cfg)
+    models = load_models(cfg, site="here")
     dst = models.location("loc").camera("dst")  # type: ignore[union-attr]
     # Inherited from src, deduped against the child's own list (order
     # preserved).
@@ -154,7 +154,7 @@ def test_locked_columns_must_be_a_list(tmp_path: Path) -> None:
         "  a: {Retrieval fails: nope}\n"
     )
     with pytest.raises(ConfigError, match="locked_columns for 'a' must be a list"):
-        load_models(bad)
+        load_models(bad, site="here")
 
 
 def test_admin_users_picked_up_from_admin_for() -> None:
@@ -211,10 +211,12 @@ def test_every_copy_row_template_fills_to_valid_python() -> None:
     # The button's text is pasted into a notebook. A zero-padded seq
     # (``{seqNum:06}`` -> 000123) is a syntax error in Python 3, and so is
     # a brace too many, so fill each shipped template and parse it.
-    models = load_models(CONFIG_PATH)
+    # A site loads only its own locations, so go through every site.
+    sites = yaml.safe_load(CONFIG_PATH.read_text())["bucket_configurations"]
     templates = {
         cam.name: cam.copy_row_template
-        for loc in models.locations
+        for site in sites
+        for loc in load_models(CONFIG_PATH, site=site).locations
         for cam in loc.cameras
         if cam.copy_row_template
     }
@@ -232,7 +234,7 @@ def test_every_copy_row_template_fills_to_valid_python() -> None:
 
 def test_missing_file_raises(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="not found"):
-        load_models(tmp_path / "nope.yaml")
+        load_models(tmp_path / "nope.yaml", site="here")
 
 
 def test_unknown_camera_reference_fails_loud(tmp_path: Path) -> None:
@@ -247,7 +249,7 @@ def test_unknown_camera_reference_fails_loud(tmp_path: Path) -> None:
         "      Main: [ghost_camera]\n"
     )
     with pytest.raises(ConfigError, match="unknown camera 'ghost_camera'"):
-        load_models(bad)
+        load_models(bad, site="here")
 
 
 def test_duplicate_camera_fails_loud(tmp_path: Path) -> None:
@@ -256,7 +258,7 @@ def test_duplicate_camera_fails_loud(tmp_path: Path) -> None:
         "cameras:\n  - {name: x, title: X}\n  - {name: x, title: X2}\nlocations: []\n"
     )
     with pytest.raises(ConfigError, match="duplicate camera"):
-        load_models(bad)
+        load_models(bad, site="here")
 
 
 def test_unknown_metadata_from_fails_loud(tmp_path: Path) -> None:
@@ -265,10 +267,10 @@ def test_unknown_metadata_from_fails_loud(tmp_path: Path) -> None:
         "cameras:\n  - {name: a, title: A, metadata_from: ghost}\nlocations: []\n"
     )
     with pytest.raises(ConfigError, match="metadata_from unknown camera 'ghost'"):
-        load_models(bad)
+        load_models(bad, site="here")
 
 
-def _models_from(tmp_path: Path, text: str, site: str | None = None) -> Models:
+def _models_from(tmp_path: Path, text: str, site: str = "here") -> Models:
     cfg = tmp_path / "models.yaml"
     cfg.write_text(text)
     return load_models(cfg, site=site)
@@ -330,19 +332,20 @@ def test_a_camera_in_two_groups_is_listed_once(tmp_path: Path) -> None:
     assert [c.name for c in models.location("loc").cameras] == ["a", "b"]  # type: ignore[union-attr]
 
 
-def test_no_site_sees_every_location(tmp_path: Path) -> None:
-    # bucket_configurations filters by site only when a site is given.
-    text = (
+def test_a_site_sees_only_its_own_locations(tmp_path: Path) -> None:
+    # bucket_configurations filters by site; a file without one is loaded
+    # whole, whatever the site.
+    locations = (
         "locations:\n"
         "  - {name: one, title: One, bucket_name: b1, camera_groups: {}}\n"
         "  - {name: two, title: Two, bucket_name: b2, camera_groups: {}}\n"
         "cameras: []\n"
-        "bucket_configurations:\n  here: [one]\n"
     )
-    assert {loc.name for loc in _models_from(tmp_path, text).locations} == {
+    assert {loc.name for loc in _models_from(tmp_path, locations).locations} == {
         "one",
         "two",
     }
+    text = locations + "bucket_configurations:\n  here: [one]\n"
     assert [loc.name for loc in _models_from(tmp_path, text, "here").locations] == [
         "one"
     ]

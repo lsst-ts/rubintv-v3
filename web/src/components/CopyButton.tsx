@@ -6,19 +6,10 @@ import { CopyIcon, CheckIcon } from "./Icons";
 // dataId string). Clipboard access can be blocked (insecure context /
 // permissions), so we swallow the error rather than throwing.
 //
-// `icon` renders just the copy glyph (label kept as the accessible name), as
-// the dense camera table does; nothing uses the default text mode at present.
-export function CopyButton({
-  text,
-  label = "Copy row",
-  title,
-  icon = false,
-}: {
-  text: string;
-  label?: string;
-  title?: string;
-  icon?: boolean;
-}) {
+// `icon` renders just the copy glyph ("Copy row" kept as the accessible
+// name), as the dense camera table does; nothing uses the default text mode
+// at present.
+export function CopyButton({ text, icon = false }: { text: string; icon?: boolean }) {
   const [copied, setCopied] = useState(false);
 
   const onClick = async () => {
@@ -32,15 +23,15 @@ export function CopyButton({
   };
 
   if (icon) {
-    // Accessible name is the label; the tooltip shows what will be copied
+    // The name stays "Copy row"; the tooltip shows what will be copied
     // (the filled template) so a hover still reveals it, as in text mode.
     return (
       <button
         type="button"
         className={"copy-row action-link" + (copied ? " copied" : "")}
         onClick={onClick}
-        aria-label={label}
-        title={copied ? "Copied!" : (title ?? text)}
+        aria-label="Copy row"
+        title={copied ? "Copied!" : text}
       >
         {copied ? <CheckIcon /> : <CopyIcon />}
       </button>
@@ -48,13 +39,8 @@ export function CopyButton({
   }
 
   return (
-    <button
-      type="button"
-      className="copy-row"
-      onClick={onClick}
-      title={title ?? text}
-    >
-      {copied ? "Copied!" : label}
+    <button type="button" className="copy-row" onClick={onClick} title={text}>
+      {copied ? "Copied!" : "Copy row"}
     </button>
   );
 }

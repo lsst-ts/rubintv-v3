@@ -159,7 +159,6 @@ export function CameraTable() {
   });
   const { status: liveStatus } = useLive();
 
-
   // Guard `channels` like the rest of the shell (useShellNav, columns): the
   // OpenAPI type says it's always an array, but a fetch stub or a backend
   // mid-deploy can return a camera object without it, and a bare `.filter`

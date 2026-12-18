@@ -62,7 +62,7 @@ from botocore.exceptions import (
     ConnectTimeoutError,
     ReadTimeoutError,
 )
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from lsst.ts.rubintv.api.deps import (
     get_app_state,
@@ -138,7 +138,6 @@ class ConditionalArgs(TypedDict, total=False):
     "/locations/{location}/cameras/{camera}/channels/{channel}/{date}/{seq}/{filename}"
 )
 async def proxy_object(
-    request: Request,
     channel: str,
     seq: str,
     filename: str,

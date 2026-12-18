@@ -12,7 +12,7 @@ import { fetchMetadata, type MetadataDoc } from "./metadata";
 import { staleTimeForDate } from "./queryClient";
 import type { Metadata } from "./types";
 
-export interface MetadataView {
+interface MetadataView {
   metadata: Metadata;
   /** True once a document has arrived. */
   loaded: boolean;

@@ -93,7 +93,7 @@ export function useLiveDay(): string {
  * `latestDate` is the camera's most recent day with data (YYYY-MM-DD) from the
  * location payload, or null/undefined when it has none.
  */
-export type CameraDataState = "offline" | "fresh" | "stale" | "nodata";
+type CameraDataState = "offline" | "fresh" | "stale" | "nodata";
 
 export function cameraDataState(
   online: boolean,

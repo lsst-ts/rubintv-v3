@@ -10,6 +10,7 @@ import { usePageTitle } from "../lib/usePageTitle";
 import { noteCameraTabShown } from "../lib/cameraTabPref";
 import type { ChannelOut, DatePayload } from "../lib/types";
 import { ProxiedImg, ProxiedVideo } from "../components/ProxiedMedia";
+import { VIDEO_EXTS } from "./PerDayChannel";
 
 // The Channels tab: a responsive grid of latest-frame cards, one per channel,
 // each showing that channel's most recent image (as the server's shrunk copy,
@@ -19,8 +20,6 @@ import { ProxiedImg, ProxiedVideo } from "../components/ProxiedMedia";
 // channel's last date with data; a per-day card opens its own viewer. Ported from the design's
 // "Layout A" (design/from-claude/channels-layouts.jsx) into the current v2
 // light design language, driven by the real camera config + date payload.
-
-const VIDEO_EXTS = ["mp4", "webm", "mov"];
 
 interface LatestMedia {
   src: string | null;

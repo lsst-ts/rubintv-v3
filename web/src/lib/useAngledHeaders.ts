@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 // Returns refs to attach to the scroll wrapper and <thead>, the measured
 // per-column left offsets, and the table's full width (for sizing the overlay).
 
-export interface AngledHeaders {
+interface AngledHeaders {
   wrapRef: RefObject<HTMLDivElement | null>;
   headRef: RefObject<HTMLTableSectionElement | null>;
   positions: { left: number; width: number }[];
