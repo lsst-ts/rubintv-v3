@@ -1,5 +1,42 @@
 # RubinTV: System Overview & Rebuild Plan
 
+> **This is the plan as first written, kept for the record. It has not
+> been updated as the app was built, and the built system differs from
+> it.** Sections 1 to 7 describe the old app that this one replaces
+> ("current" there means the old app); section 8 is the plan for the
+> rebuild, and its checklists were never ticked. The largest differences:
+>
+> - **Ingestion.** The plan has a poller that keeps each listing and diffs
+>   the next against it to produce created and removed events. The built
+>   poller keeps nothing between listings. The store holds a presence
+>   index (which sequence numbers exist for each channel of a camera on a
+>   date), takes each listing as the whole truth for what it covers, and
+>   drops what a listing no longer shows. Dates before yesterday are
+>   listed again every two hours if recent and every twelve otherwise.
+> - **Live updates.** The plan has WebSocket messages carry the data, for
+>   the page to write into its query cache, and no view polling. As built,
+>   a message says only which camera and date changed, and the page
+>   fetches the new state over REST. Cluster status and control readbacks
+>   are the exceptions that carry their data, and a few status views do
+>   poll.
+> - **DDV.** The plan serves a Flutter build. DDV is now a web app in a
+>   repository of its own, cloned and built by the container's start
+>   script each time a pod starts.
+> - **Heartbeats.** The old app's service heartbeats (section 2) and the
+>   `Service` model the plan carries over for them were not built: there
+>   is no heartbeat endpoint. The `heartbeat` the WebSocket sends is a
+>   keepalive for an idle connection and has nothing to do with services.
+> - **Routes.** The night report is `nightly-summary` in page routes and
+>   in the API. Cluster status (`/detectors`) and `/admin` are site-wide
+>   pages, not per camera. There is no `.../channels/{channel}/current`
+>   endpoint: the page takes the latest image from the date's payload.
+>
+> For the app as built, read the [operator guide](../docs/operator-guide.md)
+> and the [log guide](../docs/log-guide.md), then the module docstrings:
+> `python/lsst/ts/rubintv/data/source.py` and `data/tasks.py` for
+> ingestion, `data/store.py` for the index, `web/src/lib/liveQuery.ts` for
+> live updates. The REST API is in `openapi.json` at the repository root.
+
 ## Table of Contents
 
 1. [What RubinTV Does](#1-what-rubintv-does)

@@ -6,8 +6,22 @@ How to run, configure, and operate the rebuilt RubinTV server.
 
 A single-replica FastAPI app that indexes telescope data products from S3
 and serves them to a React SPA over REST + WebSocket. It is **read-only**
-against S3; data is written by external pipelines. See
-[design/00-overview.md](../design/00-overview.md) for architecture.
+against S3; data is written by external pipelines.
+
+It learns of new objects by listing the buckets. Each location has loops
+of its own: one lists the current day over and over, a cycle every second
+or two, one the previous day every two minutes, and one the older dates on
+a slower round (the `RUBINTV_*_SECONDS` settings below). The index is held
+in memory and records which objects exist, not what is in them. When a
+listing changes it, the pages showing that camera and date are told so over
+the WebSocket and fetch the new state over REST. Cluster status and control
+readbacks, which come from Redis, are the exception: those messages carry
+their data.
+
+[design/00-overview.md](../design/00-overview.md) is the plan the app was
+first built from. It has not been kept in step with the code, and the note
+at its head lists the main differences. This guide and the
+[log guide](log-guide.md) describe the app as built.
 
 ## Configuration
 
@@ -15,19 +29,21 @@ All runtime config is environment variables. The app itself reads the
 `RUBINTV_`-prefixed ones below (see [.env.example](../.env.example)); the
 container entrypoint reads a second, unprefixed set for the sub-app builds it
 runs at pod start (next table). The cameras/locations/channels themselves come
-from the YAML at `RUBINTV_MODELS_PATH`.
+from the YAML at `RUBINTV_MODELS_PATH`. The app also reads a `.env` file in
+the directory it is started from; a variable set in the environment wins
+over the file.
 
 | Variable                      | Default                    | Purpose                                                       |
 | ----------------------------- | -------------------------- | ------------------------------------------------------------- |
-| `RAPID_ANALYSIS_LOCATION`     | none (required)            | Deployment site name (set by the Rapid Analysis environment; note: **not** `RUBINTV_`-prefixed). It picks the locations the app serves and the `admin_for` list that applies. Without it the app stops at startup; local development sets `local` in `.env`. |
-| `RUBINTV_PATH_PREFIX`         | `/rubintv`                 | URL prefix everything is served under: API, WebSockets, sub-apps, SPA. One image serves any prefix (the SPA is told its prefix as `index.html` is served), so set it per deployment, e.g. `/rubintv-dev` for summit dev. Normalised to a leading `/` and no trailing slash; `""` serves at the root. |
+| `RAPID_ANALYSIS_LOCATION`     | none (required)            | Deployment site name (set by the Rapid Analysis environment; note: **not** `RUBINTV_`-prefixed). It picks the locations the app serves and the `admin_for` list that applies. Without it the app stops at startup; local development sets `local` in `.env`. The Rapid Analysis codes `SUMMIT`, `BTS`, `TTS` and `USDF` are read as the sites `summit`, `base`, `tucson` and `usdf-k8s`. A value that names no site in the models file's `bucket_configurations` stops the start too. `local` is not a sandbox: it serves the same four USDF locations as `usdf-k8s`, from the real buckets. |
+| `RUBINTV_PATH_PREFIX`         | `/rubintv`                 | URL prefix everything is served under: API, WebSockets, sub-apps, SPA. One image serves any prefix (the SPA is told its prefix as `index.html` is served), so set it per deployment, e.g. `/rubintv-dev` for summit dev. Normalised to a leading `/` and no trailing slash; `""` serves at the root. When it is unset, `SAFIR_PATH_PREFIX` is used if that is set: the Phalanx chart sets it to the path its ingress routes, so the app follows the chart's prefix with no second setting. `RUBINTV_PATH_PREFIX` wins when both are set. |
 | `RUBINTV_INSTANCE_ENV`        | `prod`                     | `prod` or `dev`. `dev` shows the "Development instance" strip and points `{dev}` link templates at the `-dev` services. Set it on every dev deployment: nothing else tells a dev instance from prod (summit dev runs the same site on the same host). Local, CI and test sites are flagged by `RAPID_ANALYSIS_LOCATION` regardless. |
 | `RUBINTV_MODELS_PATH`         | packaged copy              | Validated cameras/locations/channels config. Unset = the copy shipped in the `lsst.ts.rubintv.models` package; set to override with an on-disk file. |
 | `S3_ENDPOINT_URL`             | unset                      | Fallback S3 endpoint for a location with no `endpoint_url` in the models YAML (**not** `RUBINTV_`-prefixed; the name the Phalanx chart sets). A location's own endpoint wins. |
-| `RUBINTV_CACHE_DIR`           | `/scratch`                 | PVC dir for warm-start cache. Missing/unwritable dir (no PVC) disables the cache with one warning. |
+| `RUBINTV_CACHE_DIR`           | `/scratch`                 | PVC dir for the warm-start cache. A missing dir is created; one that can't be (no PVC) leaves the app without a cache, and the log says so (`cache.disabled`). A dir that is there but can't be written stays in use: each write warns and the Status page reports it. Set the variable empty (`RUBINTV_CACHE_DIR=`) to run with no cache. |
 | `RUBINTV_REDIS_URL`           | unset                      | Redis for detector/admin live updates. Unset = built from `RA_REDIS_HOST` if that is set, else disabled. |
 | `RA_REDIS_HOST` / `RA_REDIS_PASSWORD` / `RA_REDIS_PORT` | unset / unset / `6379` | Rapid Analysis Redis as the Phalanx chart supplies it (**not** `RUBINTV_`-prefixed; password from a secret). Used only when `RUBINTV_REDIS_URL` is unset. |
-| `RUBINTV_POLL_INTERVAL_SECONDS` | `1.0`                    | Current-day S3 poll cadence.                                  |
+| `RUBINTV_POLL_INTERVAL_SECONDS` | `1.0`                    | Pause between current-day poll cycles. The next cycle starts this long after the last one ended, so the period is this plus the time a cycle takes: between one and two seconds on a pod at the default. Must be above zero. |
 | `RUBINTV_RECENT_WINDOW_DAYS`  | `30`                       | Cold start scans this many recent observing days per camera before the full back-catalogue sweep. `0` = full sweep only. |
 | `RUBINTV_PREVIOUS_DAY_REFRESH_SECONDS` | `120`             | Re-scan the previous observing day this often, for what lands after rollover (final movies, analysis catching up, metadata rewrites): one listing per camera. `0` = only with the recent window. |
 | `RUBINTV_RECENT_REFRESH_SECONDS` | `7200`                  | Re-scan the recent window this often between full sweeps (recent dates are mutable). The window leaves out the current day and, while the previous-day refresh is on, the previous one: each has a faster loop. `0` = only with the 12h full sweep. |
@@ -43,8 +59,9 @@ from the YAML at `RUBINTV_MODELS_PATH`.
 | `RUBINTV_WITNESS_DETECTOR_KEY` | `RUBINTV_CONTROL_WITNESS_DETECTOR` | Redis control key the admin "Witness Detector" box writes to. |
 | `RUBINTV_RESET_HEAD_NODE_KEY` | `RUBINTV_CONTROL_RESET_HEAD_NODE` | Redis control key the admin "Reset Head Node" button writes to. |
 | `RUBINTV_RESET_HEAD_NODE_VALUE` | `1`                      | Value written to that key to trigger the reset.               |
-| `RUBINTV_LOG_LEVEL`           | `INFO`                     | Log level.                                                    |
+| `RUBINTV_LOG_LEVEL`           | `INFO`                     | Level of the app's log events: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`, in upper or lower case. `WARN` and `FATAL` are read as `WARNING` and `CRITICAL`, and `TRACE` as `DEBUG`. A value that is none of these is reported on stderr at start and `INFO` is used. `run_rubintv` gives uvicorn's own logger the same level unless it is passed `-l`. |
 | `RUBINTV_JSON_LOGS`           | `false` (dev), `true` (img)| JSON logs in production.                                      |
+| `RUBINTV_GIT_SHA` / `RUBINTV_GIT_DATE` | set in the image  | The commit the image was built from and its date, written in when the image is built (CI passes them as build args). The Admin page shows them. Not for a deployment to set. |
 
 ### The cameras and locations file
 
@@ -94,27 +111,36 @@ comes up without the sub-app and logs why.
 | ----------------------- | ------------------------------------------------ | ------------------------------------------------------------- |
 | `DDV_DEPLOY_BRANCH`     | unset                                            | Branch of the DDV repo to build. **Unset = no DDV build**, so `/ddv` is not mounted. Names a branch of `DDV_REPO` (the web app), not of the analysis service. |
 | `DDV_REPO`              | `https://github.com/ugyballoons/rubintv-ddv`     | Repository the DDV web app is cloned from. Its charting library, rubin-charts, is a git dependency in the app's lockfile and needs no setting here. |
-| `DDV_BASE_HREF`         | `RUBINTV_PATH_PREFIX` + `/ddv/`                  | URL path the DDV build is served under (baked into the build). Bookended by `/`. The default follows the app's prefix; override only if DDV is served elsewhere. |
+| `DDV_BASE_HREF`         | `RUBINTV_PATH_PREFIX` + `/ddv/`                  | URL path the DDV build is served under (baked into the build). Bookended by `/`. The default follows the app's prefix; override only if DDV is served elsewhere. Where the app takes its prefix from `SAFIR_PATH_PREFIX`, the build does too. |
 | `DDV_CLIENT_WS_ADDRESS` | `RUBINTV_PATH_PREFIX` + `/ws/ddv`, no leading `/` | WebSocket path baked into the DDV client, relative to the page's host; the client appends `/client`. The default follows the app's prefix. |
 | `DDV_BUILD_DIR`         | `/app/ddv-build`                                 | Scratch dir for the clone and build. `RUBINTV_DDV_PATH` (set in the image to `$DDV_BUILD_DIR/ddv/dist`) must point inside it. |
 | `DDV_BUILD_TIMEOUT`     | `600`                                            | Seconds allowed for the clone + build before it is abandoned and the app starts without `/ddv`. |
 | `EXP_CHECKER_REF`       | `main`                                           | Branch or tag of `lsst-sitcom/rubin_exp_checker` to install when `RUBINTV_EXP_CHECKER_ENABLED` is true. |
 | `EXP_CHECKER_DIR`       | `/app/exp-checker-src`                           | Where that clone lands; its `python/` tree is put on `PYTHONPATH`. |
+| `EXP_CHECKER_INSTALL_TIMEOUT` | `600`                                      | Seconds allowed for that clone and the install of its dependencies before they are abandoned and the app starts without `/exp_checker`. |
 | `RUBINTV_HTTP_PORT`     | `8080`                                           | Port uvicorn listens on. Not `RUBINTV_PORT`: a Kubernetes Service named `rubintv` injects `RUBINTV_PORT=tcp://...` into every pod in the namespace, so that name is deliberately ignored. |
 
 ## Health & readiness
 
-- `GET /api/health/live` — process is up (liveness probe).
-- `GET /api/health/ready` — 200 once **every location's first current-day
-  poll** has ended; 503 before that. Use as the k8s readiness probe so
-  traffic is not routed to an empty store. A poll that failed counts, and
-  so does one that has stalled: a location whose bucket can't be reached
-  doesn't keep the app from serving the others.
-- `GET /api/health/status` — `{ ready, historical_loading }`.
+These are under the path prefix like everything else the app serves. They
+are shown here with the default, `/rubintv`: put the deployment's own
+prefix in its place. A probe sent to `/api/health/ready` with no prefix
+gets a 404 on any deployment that has one. The one path answered outside
+the prefix is a bare `/`, which redirects to `{prefix}/`.
+
+- `GET /rubintv/api/health/live` — process is up (liveness probe).
+- `GET /rubintv/api/health/ready` — 200 once **every location's first
+  current-day poll** has ended; 503 before that. Use as the k8s readiness
+  probe so traffic is not routed to an empty store. A poll that failed
+  counts, and so does one that has stalled: a location whose bucket can't
+  be reached doesn't keep the app from serving the others. (The Phalanx
+  chart probes `/` instead: see "How Phalanx deploys this".)
+- `GET /rubintv/api/health/status` — `{ ready, historical_loading }`.
   `historical_loading` is true until the first full back-catalogue scan
   finishes; the SPA shows a non-blocking "still loading" affordance.
   It also reports the current-day poll: `s3_healthy`, `s3_slow` and
-  `s3_last_cycle_seconds` describe the last cycle to finish, `poll_stalled`
+  `s3_last_cycle_seconds` describe the last cycle to finish (slow is over
+  5 s, a threshold that is not a setting), `poll_stalled`
   is true when the cycle now running has gone over a minute without
   finishing, and `last_poll_age_seconds` is how long ago a cycle last
   succeeded. Once that is over 30 s old a page says so, in amber beside
@@ -130,7 +156,7 @@ comes up without the sub-app and logs why.
   readers: `configured`, `connected`, how long that has held
   (`changed_age_seconds`) and how long ago Redis last answered
   (`read_age_seconds`, a few seconds at most while connected).
-- `GET /api/health/cache` — what the disk cache holds, for the Status page,
+- `GET /rubintv/api/health/cache` — what the disk cache holds, for the Status page,
   and `problems` with the volume: `not_responding` (a write, or this
   endpoint's check of the dir, hasn't returned), `unreadable` (the cache dir
   or the index in it can't be listed) and `not_writable` (the last write
@@ -204,18 +230,37 @@ Admin writes are confined to the `RUBINTV_CONTROL_` namespace (plus any
 configured key outside it), and a `*_READBACK` key is refused wherever it
 sits: those are the analysis side's to write. The Admin page's free-form
 box writes to the namespace as V2's did: the typed key is prefixed (unless
-typed in full) and uppercased, and the value uppercased with spaces
-collapsed to `_`. Its menus send a value as soon as it's picked, also as
+typed in full) and uppercased, with anything but letters, digits and `_`
+turned to `_`, and the value uppercased with spaces collapsed to `_`. Its menus send a value as soon as it's picked, also as
 V2's did, and every box reports its own send. Each write is logged as an
 `admin.control.set` with the user, key and value. A send the analysis side
 never acknowledges shows in the log as an `admin.control.set` with no
 `redis.readback.change` for that key after it.
 
-## Graceful shutdown
+## Shutdown and restarts
 
-On SIGTERM the app stops Redis readers, closes WebSocket connections,
-cancels background pollers, flushes the cache to the PVC (if present), and
-closes S3 clients. `kubectl rollout` drains cleanly.
+On SIGTERM uvicorn, the server the app runs in, stops accepting
+connections and closes the open WebSockets itself, with code 1012
+("service restart"); the app has no close of its own. It then waits up to
+20 s for requests in flight and cancels any still running. Only after that
+does the app's own shutdown run: it stops the Redis readers and the task
+that feeds the WebSockets, cancels the background pollers, writes the
+whole cache to the PVC (if there is one) and closes the S3 clients.
+`shutdown.begin` and `shutdown.complete` in the log mark that last part.
+
+The cache write at shutdown is every slice, thousands of small files, and
+it comes after the wait above, so the pod's termination grace period has
+to cover both. A pod killed before it finishes loses little: slices are
+also written as scans change them, each file is written whole or not at
+all, and whatever the next start loads is reconciled against S3.
+
+A restart is not seamless. There is one replica, and its replacement
+serves nothing until the start script has finished (with DDV enabled the
+DDV build runs before the app binds its port, and may take up to
+`DDV_BUILD_TIMEOUT`) and the cache has loaded. Where the old pod is stopped
+before the new one starts, as it must be when the cache volume can be
+mounted by one pod at a time, all of that is downtime. Pages reconnect by
+themselves once the new pod answers, and refetch what they show.
 
 ## Admin access
 
@@ -338,6 +383,13 @@ docker build -t rubintv .
 docker run -p 8080:8080 -e RAPID_ANALYSIS_LOCATION=summit rubintv   # container listens on 8080
 ```
 
+The container starts the app with `run_rubintv`. Its `--host` (default
+`0.0.0.0`) and `--port` (default 8000; the entrypoint passes 8080) are
+flags only, with no environment variable behind them. It runs one worker
+process and can't be given more: the index is in that process's memory.
+`-l/--log-level` sets uvicorn's own logger; the app's events follow
+`RUBINTV_LOG_LEVEL`.
+
 ## Branch model
 
 Work flows through three long-lived branches, matching the TSSW
@@ -355,11 +407,9 @@ convention:
 not the file-based config in the repo. The ruleset requires a PR with at
 least one approval, blocks force-pushes and deletion, and lets admins
 bypass in a break-glass situation. GitHub is the source of truth for the
-active rules; the `.claude/branch-protection-ruleset.json` payload is only
-the one-time input used to create it, so treat the live ruleset — not that
-file — as authoritative if the two ever disagree. Applying or changing the
-default branch and the ruleset both require repo **admin**; `maintain`
-(which most contributors have) cannot.
+active rules: the payload the ruleset was created from is not kept in the
+repository. Applying or changing the default branch and the ruleset both
+require repo **admin**; `maintain` (which most contributors have) cannot.
 
 ## Releasing
 
@@ -378,6 +428,8 @@ Everything else follows from the tag automatically:
 - The tag push triggers CI's image build, which passes the computed version
   plus the commit sha/date as build args; the image lands at
   `ghcr.io/lsst-ts/rubintv-v3:v3.1.0` (the docker tag is the git ref name).
+  Every image CI builds, from a tag or a branch, is also pushed as
+  `sha-<short commit>`.
 - Untagged commits self-describe as dev versions (`3.1.1.dev5+g<sha>`), so
   ticket-branch images are always distinguishable from releases.
 
@@ -385,12 +437,58 @@ Tags must be `vX.Y.Z` on a commit reachable from the deployed branch. The
 `web/package.json` version is vestigial (nothing reads it); sync it if tidiness
 demands, but nothing breaks when it drifts.
 
+## How Phalanx deploys this
+
+The deployment is the `rubintv` chart in Phalanx, which this repository
+does not hold. What follows is what the chart did as of December 2026, as
+far as this app depends on it. The chart is the authority: check it before
+relying on any of this.
+
+- **Readiness is a request for `/`.** The chart's readiness probe asks for
+  the bare `/`, which the app answers with a redirect as soon as it is
+  serving. It does not ask for `/rubintv/api/health/ready`, so Kubernetes
+  does not wait for the first poll: a pod is marked ready, and sent
+  traffic, while its current day may still be empty. With a warm cache the
+  older dates are already there.
+- **The image tag moves.** The chart runs the tag `deploy`, which CI
+  pushes again on every push to the branch of that name, and it pulls the
+  image whenever a container starts. A push to `deploy` therefore changes
+  nothing by itself: the pod has to be restarted to pick the build up. And
+  any restart, a crash included, picks up whatever was pushed last. The
+  Admin page shows the commit a pod is running. No deployment of this app
+  runs one of the release tags described under "Releasing".
+- **The prefix comes from the chart.** The chart sets `SAFIR_PATH_PREFIX`
+  to the path its ingress routes, and the app serves under that unless
+  `RUBINTV_PATH_PREFIX` is set.
+
+## Rolling back
+
+While the deployments run a moving tag there is no release to fall back
+to, so going back means choosing an earlier build.
+
+1. Find what is running: the Admin page shows the build's commit and its
+   date.
+2. Go back to an earlier build in one of two ways:
+   - Pin it. Every image is also pushed as `sha-<short commit>`, the short
+     hash the Admin page shows, and that tag is never moved. Set it as the
+     image tag in the environment's Phalanx values. The pod then stays on
+     that build across restarts until the tag is set back. Images built
+     before CI began pushing these tags (December 2026) have none.
+   - Or revert the offending commits on the deployed branch and push. CI
+     runs its tests, builds, and pushes the moving tag again; then restart
+     the pod.
+3. Nothing else needs undoing. Each format of the disk cache has a
+   directory of its own, a build reads only the one it knows, and whatever
+   it loads is reconciled against S3. The server keeps no other state.
+
 ## Observability
 
 Structured logs (JSON in prod) carry a per-request `request_id` (honours an
 inbound `X-Request-ID` from the proxy, else generated, echoed on the
 response). The [log guide](log-guide.md) covers reading them in the cluster,
-what to look for when something is wrong, and what every event means.
+what to look for when something is wrong, and what every event means. There
+is no metrics endpoint: the figures are in the log events below and on the
+Status page.
 
 ### Watching the data flow
 
@@ -404,7 +502,7 @@ session can be measured without a profiler:
 | `metadata.fetch` | `rows`, `bytes`, `requests`, `s3_ms`, `parse_ms` | each metadata.json read from S3 (a new or rewritten file; an unchanged one costs a HEAD and logs nothing): download time against parse time. `info` when it took a second or more |
 | `ws.disconnect` | `frames_sent`, `bytes_sent` | a connection's lifetime totals |
 | `metadata.compress` | `bytes`, `gzipped_bytes`, `duration_ms` | each whole metadata document gzipped, once per version; a page's first open of a night waits for the fetch and then this |
-| `poll.current.heartbeat` | `cycles`, `cycle_seconds_min`, `cycle_seconds_mean`, `cycle_seconds_max`, `keys_last_cycle` | the 1s current-day cycles, summed every 60 (`info`): the spread of their wall times and the keys last listed |
+| `poll.current.heartbeat` | `cycles`, `cycle_seconds_min`, `cycle_seconds_mean`, `cycle_seconds_max`, `keys_last_cycle` | the current-day cycles, summed every 60 of them (`info`): the spread of their wall times and the keys last listed |
 | `poll.scan` | `scope`, `prefix`, `keys`, `slices_touched` | an S3 listing that changed the index (`info`), or one made on demand that didn't (`debug`); the loops' silent re-listings aren't logged, their own lines count them |
 | `store.apply` | `events`, `changes` | how much of a listing was actually new; logged only when something was |
 
@@ -421,8 +519,9 @@ python scripts/flow_summary.py /tmp/rubintv.jsonl
 WebSocket bytes per message type, poll cycle times, and the ratio of events
 seen to changes published. Ad hoc: `jq -c 'select(.event=="ws.frame.sent")'`.
 On the browser side, `localStorage.setItem("rubintv:debug","1")` turns on
-the SPA's `[rubintv:*]` console logging, and DevTools' Network tab shows the
-same requests and WebSocket frames from the client's end.
+the SPA's `[rubintv:*]` console logging after a reload (the flag is read
+once, as the page loads), and DevTools' Network tab shows the same requests
+and WebSocket frames from the client's end.
 
 ## Migration / cutover
 
@@ -431,8 +530,28 @@ output (`/api/.../dates/{date}`, `/calendar`) for a set of dates and cameras
 before cutover; investigate any divergence with the producer team since S3
 is authoritative.
 
+[scripts/check_reconcile.py](../scripts/check_reconcile.py) checks the new
+app's indexing against a real bucket without writing to it: it lists the
+prefixes it is given, indexes the listing and reconciles the index against
+that same listing, which must remove nothing. Its docstring has the usage.
+
+Page links in the old app's URL shapes (the date or channel in the path,
+`/slac/...`, the `type`/`visit` event addresses) are redirected to the new
+routes under the same prefix, so bookmarks to pages keep working after
+cutover. The old app's image, plot and movie file addresses and its JSON
+API are not carried over: nothing redirects them.
+
 ## API docs
 
-Interactive OpenAPI docs at `/docs`; the schema is at `/openapi.json` (also
-committed at the repo root and consumed by the frontend type generator,
-`cd web && npm run gen:api`).
+The schema of every REST route is committed at the repo root as
+[openapi.json](../openapi.json) and is what the frontend's types are
+generated from (`cd web && npm run gen:api`).
+
+The running app serves the interactive docs at `/docs` and the schema at
+`/openapi.json`, at the root and not under the path prefix. The ingress
+routes only the prefix, so neither can be reached through it: use a local
+run (`http://localhost:8000/docs`) or a port-forward to the pod.
+
+OpenAPI describes no WebSocket routes. There are three: `{prefix}/ws` for
+the app's pages, `{prefix}/ws/ddv/client` for DDV's pages and
+`{prefix}/internal/ddv/worker` for DDV's workers (see "DDV workers").
