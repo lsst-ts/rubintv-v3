@@ -19,7 +19,6 @@ dependencies = [
     # verification ("self-signed certificate in certificate chain") while the
     # USERTrust-chained teststand endpoints keep working.
     "certifi>=2026.5.20",
-    "orjson>=3.10",
     "structlog>=24.4",
     "redis>=5.1",
     # Shrinks frames to preview-sized JPEGs for the location and Channels cards.

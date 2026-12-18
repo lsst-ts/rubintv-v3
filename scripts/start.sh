@@ -17,10 +17,11 @@ if [ -n "$DDV_DEPLOY_BRANCH" ]; then
     # Bound the build: it does a network clone + an npm install (including
     # a git dependency), any of which can *stall* (not just fail) if GitHub
     # or the npm registry blackholes a connection. Unbounded, that hang
-    # would keep uvicorn from ever binding
-    # 8080 -> the chart's probe fails -> CrashLoopBackOff with no app logs. A
-    # timeout turns a stalled build into the same non-fatal "continue without
-    # /ddv" path a failed build already takes. Override via DDV_BUILD_TIMEOUT.
+    # would keep uvicorn from ever binding 8080: the pod never becomes
+    # ready, logs nothing from the app, and a readiness probe alone does
+    # not get it restarted. A timeout turns a stalled build into the same
+    # non-fatal "continue without /ddv" path a failed build already takes.
+    # Override via DDV_BUILD_TIMEOUT.
     if command -v timeout >/dev/null 2>&1; then
         timeout "${DDV_BUILD_TIMEOUT:-600}" \
             bash -c 'cd "$1" && bash "$2/build-ddv.sh"' _ \
@@ -65,12 +66,31 @@ case "$RUBINTV_EXP_CHECKER_ENABLED" in
     rm -rf "$EXP_CHECKER_DIR"
     # psycopg2 needs pg_config + a compiler to build; the -binary wheel
     # provides the same module without either.
-    if git clone --depth 1 --branch "${EXP_CHECKER_REF:-main}" \
-        https://github.com/lsst-sitcom/rubin_exp_checker.git "$EXP_CHECKER_DIR" &&
-        sed -i 's/^psycopg2$/psycopg2-binary/' "$EXP_CHECKER_DIR/requirements.txt" &&
+    # The steps are kept as text for a child bash, which is what
+    # timeout(1) can bound; $1 and $2 are that bash's arguments.
+    exp_checker_install='git clone --depth 1 --branch "$2" \
+        https://github.com/lsst-sitcom/rubin_exp_checker.git "$1" &&
+        sed -i "s/^psycopg2\$/psycopg2-binary/" "$1/requirements.txt" &&
         SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv pip install \
-            "$EXP_CHECKER_DIR" -r "$EXP_CHECKER_DIR/requirements.txt"; then
+            "$1" -r "$1/requirements.txt"'
+    # Bounded like the DDV build above, and for the same reason: the clone
+    # and the install both go to the network, and a stalled connection
+    # would otherwise keep the app from ever starting. Override via
+    # EXP_CHECKER_INSTALL_TIMEOUT.
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "${EXP_CHECKER_INSTALL_TIMEOUT:-600}" \
+            bash -c "$exp_checker_install" _ \
+            "$EXP_CHECKER_DIR" "${EXP_CHECKER_REF:-main}"
+    else
+        bash -c "$exp_checker_install" _ \
+            "$EXP_CHECKER_DIR" "${EXP_CHECKER_REF:-main}"
+    fi
+    exp_checker_status=$?
+    # 124 is timeout(1)'s "deadline hit" status, as for the DDV build.
+    if [ "$exp_checker_status" -eq 0 ]; then
         export PYTHONPATH="$EXP_CHECKER_DIR/python${PYTHONPATH:+:$PYTHONPATH}"
+    elif [ "$exp_checker_status" -eq 124 ]; then
+        echo "exp_checker install timed out after ${EXP_CHECKER_INSTALL_TIMEOUT:-600}s; continuing without it" >&2
     else
         echo "exp_checker install failed; continuing without it" >&2
     fi

@@ -14,7 +14,9 @@ RUN npm run build
 
 # --- Stage 2: Python runtime ---
 FROM python:3.12-slim AS runtime
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+# uv is pinned so two builds of one commit install with the same tool;
+# raise the version here by hand.
+COPY --from=ghcr.io/astral-sh/uv:0.11.16 /uv /usr/local/bin/uv
 
 # What the container-start DDV build needs: git to clone (npm also fetches
 # the app's rubin-charts git dependency with it) and Node to build. Debian's

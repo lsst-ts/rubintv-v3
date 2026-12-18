@@ -41,7 +41,10 @@ requirements:
     - pydantic-settings
     - pyyaml
     - boto3
-    - orjson
+    # Without certifi, botocore verifies TLS against its own bundle, which
+    # lacks the roots the USDF embargo gateway's certificate chains to (see
+    # the note in pyproject.toml).
+    - certifi >=2026.5.20
     - structlog
     - redis-py
     - pillow
@@ -58,5 +61,5 @@ test:
 
 about:
   home: https://rubintv.lsst.io
-  license: MIT
+  license: GPL-3.0-or-later
   summary: Web app for viewing Vera C. Rubin Observatory data products.
