@@ -1,6 +1,6 @@
 # Review guide: DM-55435 (the V3 rebuild, one PR)
 
-This PR lands the whole rebuild — 530 commits on `tickets/DM-55435` —
+This PR lands the whole rebuild — 539 commits on `tickets/DM-55435` —
 as a single reviewed merge into `develop`. This guide groups those
 commits so the branch can be read theme-by-theme instead of
 chronologically. Groups are a reading order, not merge units: many
@@ -416,8 +416,8 @@ Safe to skim.
   `84f9162`, `7d2da8a`, `7a67f53`, `c82b8f9`, `2df7864`, `993c0da`,
   `c224f5b`, `aba46a0`, `abc5017`, `98fceb9`, `928a211`, `c31f0cf`,
   `ff50460`, `97e1897`, `b290ce8`, `2e1e860`, `16ee94f`, `dd57dd6`,
-  `16f14a1`, `5cbe0b8`, and the commit that noted the unused endpoints
-  and the sidebar's leftovers.
+  `16f14a1`, `5cbe0b8`, `4e330d0`, and the commit that noted the small
+  fixes from the reports.
 
 ---
 
@@ -2330,6 +2330,132 @@ and the preload), `web/src/lib/columns.ts` and
   so a camera page no longer asks for `/api/locations/{location}` (the
   Location page asks for itself). `ThemeToggle` loses its `vertical`
   variant, with its CSS rule and test
+
+### 81. Small fixes from the review's reports
+The groups before this one worked from the review's summary. Its
+reports hold several hundred smaller findings, and each was then checked
+against the code as it stood: most were fixed or gone, and these commits
+take the small ones that were not. Each commit is one area and many
+unrelated fixes, so read them by file. The ones to read closely: the
+live date in `web/src/views/Channel.tsx` (`liveDate`, the only change
+near the live-follow latch of group 64, which is itself untouched);
+`refresh` and `refreshLiveDataHeld` in `web/src/lib/liveQuery.ts`;
+`reconcile` in `data/store.py`; `trigger_rescan` and `_round_ended` in
+`data/tasks.py`; and `CorrelationMiddleware` in `middleware.py`.
+`openapi.json` is unchanged throughout. None of it has been tried in a
+browser or on a pod.
+- `3c0a105` Say a Cluster Status cell's state in words, and tidy the
+  stylesheet. Each worker cell has a title and an accessible name, and
+  each canvas a summary by state; no colour changes. A status the page
+  doesn't know has its own legend entry and a "?" where it was drawn as
+  "Missing", and workers reported under an id the map lacks are counted
+  under the legend (`Unplaced`). In `index.css`: the two live pulses
+  and the cards' hover lift honour `prefers-reduced-motion`; the
+  undefined `--line-strong` gives way to `--ink-soft`; three focus
+  outlines use `--accent`; rules for 14 unused class names, the unused
+  `--line` token and three duplicate rules are removed
+- `356575b` Keep a live channel view on its last frame until the new
+  day's first. A `/current` view took the camera's newest date as its
+  day, which is new from the first object of any kind, so the view went
+  blank at the start of each observing day until its own channel's
+  first frame. It stays on the channel's latest date
+  (`channel_latest`) until the newest date's payload has a frame for
+  the channel, under a "latest · <date>" tag. Also here: the Channels
+  tab's link and header no longer carry an older date over a grid that
+  draws tonight (`useShellNav`, `Layout`); the theme lives in a store
+  the shell follows, so "System" tracks the OS with the menu closed
+  (`lib/useTheme.ts`, `followTheme`); the Nightly Summary without
+  `?date=` opens the newest night; embeds keep `headerless` through
+  their own links (`keepHeaderless` in `lib/links.ts`) and name the day
+  of a frame that isn't from the live one; `ConfirmButton` ignores
+  presses for half a second after arming, focuses Cancel and reverts
+  after 10 s; `safeHref` passes only a link a browser resolves to this
+  site; a held `[` or `]` replaces its history entry; All Sky says when
+  a night has no final movie; Escape closes one layer at a time
+  (`NavMenu` on `useDismiss`). Two side effects to know: from an older
+  date, Table to Channels to Table lands on the newest night, and a
+  held Enter that arms a destructive button cancels it
+- `f17de54` Keep a typed Seq.No range through the URL, and read small
+  numbers as numbers. `filtersToSeqFilter` writes a range as `lo_hi`
+  however it was typed (`100-200` had read back as two clauses).
+  `inferType` takes every finite number, exponent form included, and
+  `formatCell` shows a non-zero value too small for three decimals to
+  three significant figures. The time-since clock uses the newest row
+  that has a time. A failed calendar request is reported as one. In
+  `lib/liveQuery.ts`, a query whose first fetch a message overtook is
+  asked again when the fetch lands, and on a tab's first socket open
+  the live queries that already hold an answer are asked again once
+  (`onFirstOpen` in `lib/ws.ts`); the second can cost one extra request
+  each for the calendar, the date payload and the metadata difference
+  on a page load whose answers beat the socket. `getJson` takes the
+  query's abort signal and the table's camera, calendar and date
+  requests pass it; the metadata download deliberately does not (see
+  the comment in `useMetadata.ts`). `lib/debug.ts` guards its storage
+  read. Keyboard: the column nudge buttons, the cell modal's focus,
+  the filter chips, and clocks that are no longer a live region. The
+  `routes.tsx` comments about route order are corrected. Tests push
+  frames typed by the generated `ServerMessage`
+- `8b1586e` Put the scan progress back to the start when history is
+  flushed. `trigger_rescan` resets every camera's `recent_ready` and
+  `full_complete` and raises `historical_loading`, and a round under
+  way at the flush doesn't count as the rescan; a second flush during
+  that rescan is refused (`RescanInFlight`, reply `ok: false`,
+  `admin.flush_historical.skipped`). `RedisInputs.flushdb` clears the
+  app's own cluster-status and readback stores and publishes both.
+  `reconcile` publishes `perDay`, `nightReport` and `metadata` for the
+  kinds a listing dropped (`StaleEntries.change_types`), and drops a
+  date that holds nothing. `DiskCache.load_all` skips empty slices and
+  those of cameras the config lacks, deleting nothing. Key dates and
+  seq numbers are ASCII and matched whole (`data/parser.py`), and a
+  worker status is a queue length only if it is ASCII digits.
+  `scan_date` is shielded. `poll.current.error` carries `fault`, and a
+  poll loop that ends by itself logs `poll.loop.exited`
+- `9d038ac` Tighten what the request paths, the proxy and the settings
+  accept. `valid_date` and `safe_segment` match ASCII, whole.
+  `spa_catch_all`: a NUL is a 404, a backend mount is told by the first
+  segment (`BACKEND_MOUNTS`), and `index.html` by name is the rendered
+  page; the traversal guard gains tests. The proxy sends `private`,
+  refuses a channel the camera lacks and takes only a plain extension
+  into a download's name. `data/thumbs.py` caps pixels and bytes,
+  scales 16-bit frames and remembers an unreadable frame for five
+  minutes. `data/nrtext.py` refuses links with a backslash or control
+  character, keeps a key-values section with a number in it and takes
+  `label` for `text`. Metadata fetches are limited per location and
+  night-report fetches run on the location's threads. `Settings`: an
+  empty cache dir is none, the poll interval is above zero, and
+  `SAFIR_PATH_PREFIX` is the prefix when the app's own is unset (also
+  in `scripts/build-ddv.sh`); `run_rubintv` takes `WARN` and `FATAL`,
+  falls back to `info`, runs one worker and bounds shutdown at 20 s;
+  the lifespan's shutdown steps each run (`_shutdown_step`).
+  `CorrelationMiddleware` answers an unhandled error itself, with
+  `X-Request-ID`, and logs `http.request.unhandled`. WebSocket lines
+  carry the user, an unknown subscription is refused, and a pump that
+  ends logs `background.task.exited`. The log guide gains the events of
+  this commit and the last, and loses two stray lines at its end
+- `5acbd52` Push each image under its commit's tag too, and drop the
+  unused orjson. `ci.yml`: a `sha-<short commit>` tag beside the
+  branch's, a `concurrency` group on the image job, and Python 3.12
+  for the tests. None of that can be run before it is pushed: check
+  the first run. The image pins uv 0.11.16; `web/.nvmrc` says 26.
+  `orjson` leaves `pyproject.toml`, the lockfile, `requirements.txt`
+  and the conda recipe, which gains `certifi` and the right licence.
+  `scripts/start.sh` bounds the exp_checker install, with
+  `tests/test_start_script.py`
+- `9fdd912` Bring the guides in line with how the app runs and is
+  deployed. The operator guide: health paths under the prefix,
+  "Shutdown and restarts", new "How Phalanx deploys this" and "Rolling
+  back" (read both against the chart: they state what it did in
+  December 2026), `/docs` outside the prefix, and the settings table
+  brought up to the two commits before. `design/00-overview.md` gains
+  a note that it is the first plan, with the main differences. The
+  viewer guide, the README and `.env.example` lose claims that were
+  not so
+- `4a32acf` Remove more code that nothing uses. `ObjectEvent.size`;
+  three unused handler parameters; the loader's `site=None` path,
+  unreachable since group 79 required a site; three type aliases and
+  20 surplus `export` keywords; one definition of the video
+  extensions; `CopyButton`'s `label` and `title` and `CellsSection`'s
+  `fallbackCount`. No behaviour changes
 
 ---
 
