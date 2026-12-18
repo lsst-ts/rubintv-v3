@@ -22,7 +22,8 @@
 """What Redis last said: control values (readback) and cluster status.
 
 In-memory stores, and nothing here talks to Redis. The Redis readers
-(``redis_inputs``) fill them, and nothing else writes to them. The
+(``redis_inputs``) fill them, and nothing else writes to them but the
+admin's flush of Redis, made through the same module, which empties them. The
 WebSocket handler reads both and the admin API reads the control values.
 ``RedisLink`` says whether Redis is being read at all, so a page can tell
 a current picture from one left over from before an outage.
@@ -53,6 +54,10 @@ class ControlStore:
     def discard(self, key: str) -> None:
         """Forget a value (its key is gone from Redis)."""
         self._values.pop(key, None)
+
+    def clear(self) -> None:
+        """Forget every value (the Redis database was flushed)."""
+        self._values.clear()
 
 
 @dataclass
@@ -134,6 +139,12 @@ class DetectorStore:
             self._written_at.pop(name, None)
         else:
             self._written_at[name] = written_at
+
+    def clear(self) -> None:
+        """Forget every set (the Redis database was flushed, and its
+        streams with it)."""
+        self._status.clear()
+        self._written_at.clear()
 
     def ages(self) -> dict[str, float]:
         """Seconds since each set's payload was written, for those whose

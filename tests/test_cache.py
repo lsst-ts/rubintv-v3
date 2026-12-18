@@ -195,6 +195,67 @@ def test_wrong_shape_file_is_skipped(tmp_path: Path) -> None:
     assert cache.load_all() == {}
 
 
+class _Logged:
+    """Stands in for the module's logger: the events logged, with their
+    fields."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict[str, object]]] = []
+
+    def __getattr__(self, level: str) -> object:
+        return lambda event, **fields: self.events.append((event, fields))
+
+
+def test_slices_of_a_camera_the_config_has_dropped_are_not_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nothing lists a camera, or a location, the config no longer has, so
+    # its slices were never checked against the bucket again: they were
+    # loaded at every start, kept in memory and written back after every
+    # sweep.
+    cache = DiskCache(tmp_path)
+    encoded = encode_slice(sample_index())
+    cache.write("local", "lsstcam", "2026-04-10", encoded)
+    cache.write("local", "comcam", "2026-04-10", encoded)
+    cache.write("local", "comcam", "2026-04-11", encoded)
+    cache.write("closed", "lsstcam", "2026-04-10", encoded)
+    logged = _Logged()
+    monkeypatch.setattr(cache_mod, "log", logged)
+
+    loaded = cache.load_all({("local", "lsstcam")})
+
+    assert loaded == {("local", "lsstcam"): {"2026-04-10": sample_index()}}
+    # Said once, not per file, and nothing is taken off the volume.
+    assert logged.events == [
+        (
+            "cache.load.unconfigured",
+            {"slices": 3, "cameras": ["closed/lsstcam", "local/comcam"]},
+        )
+    ]
+    assert len(list((tmp_path / CACHE_VERSION).glob("*/*/*.json"))) == 4
+    # Told nothing of the config, it loads whatever is there.
+    assert len(cache.load_all()) == 3
+
+
+def test_a_slice_that_holds_nothing_is_not_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An older version could write one, and nothing does now. Loaded, it
+    # puts a date with nothing on it on the calendar.
+    cache = DiskCache(tmp_path)
+    cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))
+    cache.write("local", "lsstcam", "2026-04-11", encode_slice(DateIndex()))
+    cache.write("local", "auxtel", "2026-04-11", encode_slice(DateIndex()))
+    logged = _Logged()
+    monkeypatch.setattr(cache_mod, "log", logged)
+
+    loaded = cache.load_all()
+
+    assert loaded == {("local", "lsstcam"): {"2026-04-10": sample_index()}}
+    assert logged.events == [("cache.load.empty", {"slices": 2})]
+    assert len(list((tmp_path / CACHE_VERSION).glob("*/*/*.json"))) == 3
+
+
 def test_clear_removes_all_slices(tmp_path: Path) -> None:
     cache = DiskCache(tmp_path)
     cache.write("local", "lsstcam", "2026-04-10", encode_slice(sample_index()))

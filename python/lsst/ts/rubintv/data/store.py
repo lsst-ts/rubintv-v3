@@ -56,7 +56,13 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 
 from lsst.ts.rubintv.data.bus import EventBus
-from lsst.ts.rubintv.data.events import ObjectEvent, ObjectKind, SeqNum, StoreChange
+from lsst.ts.rubintv.data.events import (
+    ChangeType,
+    ObjectEvent,
+    ObjectKind,
+    SeqNum,
+    StoreChange,
+)
 from lsst.ts.rubintv.data.index import DateIndex, ExtInfo, PerDayRef
 from lsst.ts.rubintv.data.parser import (
     parse_channel_event,
@@ -377,14 +383,23 @@ class EventStore:
         same difference is computed and logged but nothing is mutated, so a
         deployment can be watched before it is trusted.
 
-        Publishes a ``calendarUpdate`` per dropped date so listeners refresh,
-        and returns the dropped and surviving-but-changed dates so the caller
-        can evict or rewrite their cache slices. It awaits nothing, so no
-        reader sees a camera part-reconciled.
+        A date whose index holds nothing at all is dropped as well: no
+        listing puts one there, but a cache slice written empty by an older
+        version loads as one, and would stay on the calendar for good.
+
+        Publishes a ``calendarUpdate`` per dropped date and a ``channelData``
+        per date that lost entries and survives, so listeners refresh; and
+        for either, the change each kind of object lost has when one arrives
+        (``StaleEntries.change_types``), since a page that shows only that
+        kind hears nothing else. Returns the dropped and
+        surviving-but-changed dates so the caller can evict or rewrite their
+        cache slices. It awaits nothing, so no reader sees a camera
+        part-reconciled.
         """
         wanted = _index_keys(observed)
         dropped: set[str] = set()
         changed: set[str] = set()
+        lost: dict[str, list[ChangeType]] = {}
         dates = self._dates.get(loc_cam)
         if not dates:
             return ReconcileResult(dropped=set(), changed=set())
@@ -394,22 +409,25 @@ class EventStore:
             idx = dates[date]
             stale = _stale_entries(idx, wanted.get(date, _EMPTY_SLICE))
             if stale.is_empty:
-                continue
-            # Log before mutating, so a crash mid-apply still leaves a
-            # record of what was about to go.
-            log.info(
-                "store.reconcile.stale",
-                location=loc_cam[0],
-                camera=loc_cam[1],
-                date=date,
-                entries=stale.total,
-                dry_run=self._dry_run,
-                **stale.summary(),
-            )
+                if not idx.is_empty:
+                    continue
+            else:
+                # Log before mutating, so a crash mid-apply still leaves a
+                # record of what was about to go.
+                log.info(
+                    "store.reconcile.stale",
+                    location=loc_cam[0],
+                    camera=loc_cam[1],
+                    date=date,
+                    entries=stale.total,
+                    dry_run=self._dry_run,
+                    **stale.summary(),
+                )
             if self._dry_run:
                 continue
             _apply_stale(idx, stale)
             changed.add(date)
+            lost[date] = stale.change_types()
             if idx.is_empty:
                 del dates[date]
                 self._calendar[loc_cam].discard(date)
@@ -427,6 +445,14 @@ class EventStore:
         # A date that lost slots but still exists needs a data refresh too.
         for date in changed - dropped:
             self._bus.publish(StoreChange("channelData", loc_cam[0], loc_cam[1], date))
+        # And each kind of object lost, its own change: an open Nightly
+        # Summary hears only ``nightReport``, the per-day date lists are
+        # refetched on ``perDay``, and the table's rows on ``metadata``.
+        for date, types in lost.items():
+            for change_type in types:
+                self._bus.publish(
+                    StoreChange(change_type, loc_cam[0], loc_cam[1], date)
+                )
         return ReconcileResult(dropped=dropped, changed=changed - dropped)
 
     def _date_index(self, loc_cam: LocCam, date: str) -> DateIndex:
@@ -654,6 +680,19 @@ class StaleEntries:
         return not (
             self.seqs or self.per_day or self.night_report_keys or self.metadata
         )
+
+    def change_types(self) -> list[ChangeType]:
+        """The change each kind of object here has to itself, as ``apply``
+        publishes it when one arrives. Per-seq frames have none but
+        ``channelData``, which ``reconcile`` publishes for any loss."""
+        types: list[ChangeType] = []
+        if self.per_day:
+            types.append("perDay")
+        if self.night_report_keys:
+            types.append("nightReport")
+        if self.metadata:
+            types.append("metadata")
+        return types
 
     def summary(self) -> dict[str, object]:
         """Compact, log-friendly description of what would be dropped."""

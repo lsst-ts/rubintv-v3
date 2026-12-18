@@ -225,7 +225,10 @@ def apply_detector_entry(
 
 def _worker_status(status: str) -> dict[str, object]:
     """Normalise a worker status; a numeric value means a queue length."""
-    if status.isdigit():
+    # ASCII digits only: ``isdigit`` alone also passes characters such as
+    # "²", which ``int`` refuses, and the reader would fail on that entry
+    # each time it read it.
+    if status.isascii() and status.isdigit():
         return {"status": "queued", "queue_length": int(status)}
     return {"status": status}
 
@@ -306,7 +309,14 @@ class RedisInputs:
         log.info("redis.set", key=key)
 
     async def flushdb(self) -> None:
-        """Flush the entire Redis database (danger-zone admin action)."""
+        """Flush the entire Redis database (danger-zone admin action).
+
+        The stores are emptied with it, and both pages told. Nothing the
+        readers hear says a flush happened: the status streams are simply
+        gone, and the producer writes a set only when it next changes, so
+        Cluster Status would go on showing every set as it was (and the
+        Admin page its readbacks, until the next poll of them).
+        """
         if self._redis is None:
             raise RedisUnavailable("redis is not configured")
         try:
@@ -314,6 +324,10 @@ class RedisInputs:
         except (RedisError, OSError) as exc:
             raise RedisUnavailable(f"redis flush failed: {exc}") from exc
         log.warning("redis.flushdb")
+        self._controls.clear()
+        self._detectors.clear()
+        self._bus.publish(StoreChange("detectorStatus", "*", ""))
+        self._bus.publish(StoreChange("controlReadback", "*", ""))
 
     async def start(self) -> None:
         """Launch the readers. No-op (warns) if no Redis is configured.

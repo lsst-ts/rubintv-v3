@@ -107,19 +107,23 @@ What this module takes from that:
 from __future__ import annotations
 
 import asyncio
+import functools
 import itertools
+import sys
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import dataclass, field
 
+from botocore.exceptions import BotoCoreError, ClientError
 from lsst.ts.rubintv.config.models import Camera, Location, Models
 from lsst.ts.rubintv.data.dayobs import get_current_day_obs, recent_day_obs
 from lsst.ts.rubintv.data.events import ObjectEvent, ObjectKind, StoreChange
 from lsst.ts.rubintv.data.parser import is_day_obs
-from lsst.ts.rubintv.data.source import DataSource, ScanResult
+from lsst.ts.rubintv.data.source import DataSource, ScanResult, TruncatedListingError
 from lsst.ts.rubintv.data.store import EventStore, ScanScope
 from lsst.ts.rubintv.logging import get_logger
+from lsst.ts.rubintv.s3.client import S3Unavailable
 
 log = get_logger(__name__)
 
@@ -178,6 +182,18 @@ _PUSHED_MAX = 4096
 # would be one a second for as long as its endpoint stayed down.
 _ERROR_LOG_SECONDS = 60.0
 
+# What a current-day cycle throws when the fault is the bucket's: botocore's
+# own errors (an endpoint that can't be reached or times out, a refusal), the
+# socket's, a location with no client, and a listing cut short. Anything else
+# is a fault in the app's own code, and is logged as one.
+_S3_ERRORS = (
+    BotoCoreError,
+    ClientError,
+    OSError,
+    S3Unavailable,
+    TruncatedListingError,
+)
+
 # Retry delay after a failed historical sweep. A transient S3 blip during the
 # cold scan must not hide the back-catalogue for the full refresh cadence —
 # the current-day loop retries every second; history retries on this backoff.
@@ -195,7 +211,8 @@ class CameraScanState:
     ``recent_ready`` flips once the recent-window scan has been applied, so
     recent dates are viewable while the full sweep runs in the background.
     ``full_complete`` flips once every date the camera has has been
-    scanned at least once.
+    scanned at least once. Both go back to False when an admin flush empties
+    the store, until the rescan it starts has done the same again.
     """
 
     recent_ready: bool = False
@@ -239,10 +256,16 @@ class LocationPoll:
     """When that run's traceback was last logged."""
     historical_loading: bool = True
     """True until the location's first full historical scan completes, and
-    again from a rescan until that one does."""
+    again from a rescan being asked for until that one does."""
     rescan: asyncio.Event = field(default_factory=asyncio.Event)
     """Set to interrupt the historical loop's 12h sleep and start a fresh
-    sweep at once (the admin 'flush historical cache' action)."""
+    sweep at once (the admin 'flush historical cache' action). The loop
+    clears it as it starts that sweep, so while it is set whatever round is
+    running began before the store was emptied."""
+    rescanning: bool = False
+    """True from a rescan being asked for until the round that answers it
+    ends, by finishing or by failing. While any location's is, another flush
+    is refused (see ``PollEngine.ensure_no_rescan_in_flight``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +278,11 @@ class LocationPollStatus:
     poll_stalled: bool
     last_poll_age_seconds: float | None
     historical_loading: bool
+
+
+class RescanInFlight(RuntimeError):
+    """A flush was asked for while the rescan an earlier one started is
+    still refilling the store."""
 
 
 class _CacheWrites:
@@ -377,8 +405,9 @@ class PollEngine:
         self._pushed: OrderedDict[tuple[str, str, str], int] = OrderedDict()
         self._ready_fired = False
         # Per-camera cold-start progress. Each camera is mutated only from
-        # its location's historical loop, read by the status endpoint —
-        # coarse booleans, so no lock is needed on the event loop.
+        # its location's historical loop and by ``trigger_rescan``, read by
+        # the status endpoint — coarse booleans, so no lock is needed on the
+        # event loop.
         self._camera_status: dict[LocCam, CameraScanState] = {
             (loc.name, cam.name): CameraScanState()
             for loc in models.locations
@@ -386,7 +415,7 @@ class PollEngine:
         }
         # Each location's polling. Its own loops write it, but for the
         # watchdog (``stall_logged``, ``polled``) and ``trigger_rescan``
-        # (``rescan``).
+        # (``rescan``, ``rescanning``, ``historical_loading``).
         self._polls: dict[str, LocationPoll] = {
             loc.name: LocationPoll() for loc in models.locations
         }
@@ -491,9 +520,7 @@ class PollEngine:
 
     def start(self) -> None:
         """Launch the background loops: a set for each location."""
-        self._tasks = [
-            asyncio.create_task(self._watchdog_loop(), name="poll-watchdog"),
-        ]
+        self._tasks = [self._launch(self._watchdog_loop(), "poll-watchdog")]
         for location in self._models.locations:
             loops = [
                 ("current", self._current_day_loop(location)),
@@ -502,11 +529,39 @@ class PollEngine:
             if self._previous_day_refresh > 0:
                 loops.append(("previous", self._previous_day_loop(location)))
             self._tasks.extend(
-                asyncio.create_task(loop, name=f"poll-{what}-{location.name}")
+                self._launch(loop, f"poll-{what}-{location.name}", location.name)
                 for what, loop in loops
             )
         # With no location to wait for, there is nothing to be ready after.
         self._fire_ready()
+
+    def _launch(
+        self,
+        loop: Coroutine[None, None, None],
+        name: str,
+        location: str | None = None,
+    ) -> asyncio.Task[None]:
+        task = asyncio.create_task(loop, name=name)
+        task.add_done_callback(functools.partial(self._loop_ended, location))
+        return task
+
+    def _loop_ended(self, location: str | None, task: asyncio.Task[None]) -> None:
+        """Log a loop that has ended while the engine is running.
+
+        Each loop runs until ``stop`` cancels it, and catches what a pass of
+        its own throws. One that ends any other way has a fault, and
+        without this nothing would say so: its work just stops (a
+        location's history no longer refreshed, or for a current-day loop a
+        last-poll age that only grows).
+        """
+        if task.cancelled() or self._stop.is_set():
+            return
+        log.error(
+            "poll.loop.exited",
+            task=task.get_name(),
+            location=location,
+            exc_info=task.exception(),
+        )
 
     async def stop(self) -> None:
         """Signal loops to stop and await them."""
@@ -587,12 +642,15 @@ class PollEngine:
     def _cycle_failed(self, location: str, poll: LocationPoll) -> None:
         """Note a current-day cycle that threw. Called as it is handled.
 
-        A thrown cycle means S3 was unreachable (e.g. a connect timeout to
-        the bucket endpoint). The location is marked so the frontend can
-        alert, and its loop keeps retrying every interval. The traceback is
-        logged as the failure begins and then every ``_ERROR_LOG_SECONDS``:
-        a location that stays down (revoked keys, an endpoint gone) would
-        otherwise log one a second for as long as it did.
+        A thrown cycle nearly always means S3 was unreachable (e.g. a
+        connect timeout to the bucket endpoint). The location is marked so
+        the frontend can alert, and its loop keeps retrying every interval.
+        A fault in the app's own handling of a listing marks it the same
+        way, so the log line says which it was (``fault``): the pages can't.
+        The traceback is logged as the failure begins and then every
+        ``_ERROR_LOG_SECONDS``: a location that stays down (revoked keys,
+        an endpoint gone) would otherwise log one a second for as long as
+        it did.
         """
         now = time.monotonic()
         if poll.failing_since is None:
@@ -604,6 +662,7 @@ class PollEngine:
             log.exception(
                 "poll.current.error",
                 location=location,
+                fault="s3" if isinstance(sys.exception(), _S3_ERRORS) else "app",
                 failing_seconds=round(now - poll.failing_since, 1),
             )
 
@@ -737,16 +796,36 @@ class PollEngine:
                 # rather than sleeping the full refresh cadence with a gap.
                 # A rescan asked for meanwhile starts the round afresh.
                 log.exception("poll.historical.error", location=location.name)
+                self._round_ended(location.name, poll, complete=False)
                 fresh = await self._pause(location.name, _HISTORICAL_RETRY_SECONDS)
                 continue
-            if poll.historical_loading:
-                poll.historical_loading = False
-                log.info("poll.historical.idle", location=location.name)
+            self._round_ended(location.name, poll, complete=True)
             # Until the next full sweep, an explicit rescan trigger, or
             # shutdown: keep the recent window fresh. A triggered rescan
             # loops at once.
             await self._refresh_recent_until(location, _HISTORICAL_REFRESH_SECONDS)
             fresh = True
+
+    def _round_ended(
+        self, location: str, poll: LocationPoll, *, complete: bool
+    ) -> None:
+        """Note the end of a round of the historical loop: one that listed
+        everything (``complete``), or one that failed.
+
+        Not if a rescan was asked for while it ran. The round then began
+        before the flush emptied the store, so finishing it doesn't make
+        the location's history complete, and it isn't the round the flush is
+        waiting on: the loop's next wait returns at once and starts that
+        one. A round that failed leaves the loading flag up, as it always
+        has, but no longer counts as a rescan in flight: a location whose
+        endpoint stays down would otherwise hold off every later flush.
+        """
+        if poll.rescan.is_set():
+            return
+        poll.rescanning = False
+        if complete and poll.historical_loading:
+            poll.historical_loading = False
+            log.info("poll.historical.idle", location=location)
 
     async def _recent_phase(self, location: Location, pending: list[Camera]) -> None:
         """List the recent dates of each camera in ``pending``, which a
@@ -1080,7 +1159,9 @@ class PollEngine:
             )
             self._on_demand[key] = task
             task.add_done_callback(lambda _t: self._on_demand.pop(key, None))
-        return await task
+        # Shielded: the scan belongs to every request waiting on it, so one
+        # of them being cancelled mustn't cancel it for the rest.
+        return await asyncio.shield(task)
 
     async def _scan_date_once(self, location: str, camera: str, date: str) -> int:
         prefix = f"{camera}/{date}/"
@@ -1163,9 +1244,14 @@ class PollEngine:
             self._on_demand_empty.popitem(last=False)
 
     def _mark(self, location: str, camera: str, flag: str) -> None:
-        """Flip a per-camera scan-progress flag (idempotent)."""
+        """Flip a per-camera scan-progress flag (idempotent).
+
+        Not while a rescan is waiting to start: the pass that got here began
+        before the flush emptied the store, so what it listed before then is
+        no longer in it.
+        """
         state = self._camera_status.get((location, camera))
-        if state is not None:
+        if state is not None and not self._polls[location].rescan.is_set():
             setattr(state, flag, True)
 
     async def _persist_slices(self, touched: set[tuple[str, str, str]]) -> None:
@@ -1257,12 +1343,29 @@ class PollEngine:
         the recent-window and full-history sweeps. Used after the admin
         flushes the cache, so the emptied store cold-rebuilds from S3 right
         away.
+
+        The progress the status endpoint reports goes back to the start
+        here, not when a loop gets round to the rescan: the store is empty
+        from this moment, and a loop part-way through a sweep finishes that
+        one first. Every camera reads as not loaded and every location as
+        loading until the round that answers this has listed it again.
         """
         # Drop the negative memo: a flush means the world may have changed, so
         # a date previously seen empty must be re-scannable on demand again.
         self._on_demand_empty.clear()
+        for state in self._camera_status.values():
+            state.recent_ready = state.full_complete = False
         for poll in self._polls.values():
+            poll.historical_loading = True
+            poll.rescanning = True
             poll.rescan.set()
+
+    def ensure_no_rescan_in_flight(self) -> None:
+        """Raise ``RescanInFlight`` if the rescan a flush asked for is still
+        to finish at some location. A flush meanwhile would empty the store
+        again and start the cold load over."""
+        if any(poll.rescanning for poll in self._polls.values()):
+            raise RescanInFlight
 
 
 def _camera_date(key: str) -> tuple[str, str] | None:

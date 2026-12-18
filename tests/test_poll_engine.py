@@ -34,13 +34,15 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
 from lsst.ts.rubintv.config.models import Camera, Location, Models
 from lsst.ts.rubintv.data import tasks
 from lsst.ts.rubintv.data.dayobs import get_current_day_obs, recent_day_obs
 from lsst.ts.rubintv.data.events import ObjectEvent, ObjectKind
-from lsst.ts.rubintv.data.source import ScanResult
+from lsst.ts.rubintv.data.source import ScanResult, TruncatedListingError
 from lsst.ts.rubintv.data.store import EventStore
-from lsst.ts.rubintv.data.tasks import PollEngine
+from lsst.ts.rubintv.data.tasks import PollEngine, RescanInFlight
+from lsst.ts.rubintv.s3.client import S3Unavailable
 
 
 class FakePoller:
@@ -484,6 +486,25 @@ async def test_scan_date_dedups_concurrent_requests() -> None:
     assert len(poller.scanned) == 1
     # The in-flight entry is cleaned up, so a later request scans afresh.
     assert engine._on_demand == {}
+
+
+async def test_a_cancelled_request_does_not_cancel_the_scan_for_the_others() -> None:
+    # The scan of a date is shared by every request waiting on it. Awaited
+    # bare, one of them being cancelled cancelled the scan itself, and the
+    # rest got the cancellation in place of their answer.
+    poller = _HeldPoller()
+    engine, _ = _engine(window=0, poller=poller)
+    first = asyncio.create_task(engine.scan_date("loc", "cam", "2026-01-05"))
+    second = asyncio.create_task(engine.scan_date("loc", "cam", "2026-01-05"))
+    # The listing has begun, so both requests are waiting on the one scan.
+    await asyncio.to_thread(poller.begun.wait)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    poller.release.set()
+    assert await asyncio.wait_for(second, timeout=5.0) == 1
+    assert len(poller.scanned) == 1
+    assert engine._store.calendar("loc", "cam") == ["2026-01-05"]
 
 
 async def test_scan_date_skips_current_day() -> None:
@@ -1049,6 +1070,111 @@ async def test_a_rescan_asked_for_during_a_retry_starts_the_round_again() -> Non
     assert [cam for _, cam in poller.listed] == ["first", "second", "first", "second"]
 
 
+def _rescan_in_flight(engine: PollEngine) -> bool:
+    try:
+        engine.ensure_no_rescan_in_flight()
+    except RescanInFlight:
+        return True
+    return False
+
+
+def _progress(engine: PollEngine) -> tuple[bool, bool, bool]:
+    """The camera's two flags and its location's loading flag, as the
+    status endpoint reads them."""
+    state = engine.camera_status()[("loc", "cam")]
+    loading = engine.location_status()["loc"].historical_loading
+    return state.recent_ready, state.full_complete, loading
+
+
+async def test_a_rescan_puts_the_scan_progress_back_to_the_start() -> None:
+    # The admin's flush empties the store and asks for a rescan. The flags
+    # stayed as the rounds before had left them, so the Status page read
+    # "all history loaded" over an empty index, and no page showed that
+    # history was loading.
+    engine, _ = _engine(window=3)
+
+    async def refresh(location: Location, seconds: float) -> None:
+        engine._stop.set()
+
+    engine._refresh_recent_until = refresh  # type: ignore[method-assign]
+    await asyncio.wait_for(engine._historical_loop(LOC), timeout=5.0)
+    assert _progress(engine) == (True, True, False)
+    assert engine.historical_loading is False
+    assert not _rescan_in_flight(engine)
+
+    engine.trigger_rescan()
+    assert _progress(engine) == (False, False, True)
+    assert engine.historical_loading is True
+    with pytest.raises(RescanInFlight):
+        engine.ensure_no_rescan_in_flight()
+
+
+async def test_a_round_under_way_at_a_flush_does_not_count_as_the_rescan() -> None:
+    # A flush can land while a round is part-way through (the 12-hourly
+    # sweep, or the cold start's). What that round listed before the flush
+    # has gone from the store, so its finishing doesn't make the history
+    # complete: the flags stay down, and the flush stays in flight, until
+    # the round begun after the flush has finished too.
+    engine, poller = _engine(window=0)
+    sweep = engine._sweep_camera
+    refresh = engine._refresh_recent_until
+    seen: list[tuple[tuple[bool, bool, bool], bool]] = []
+
+    async def flushed_mid_sweep(location: Location, camera: Camera) -> tuple[int, int]:
+        if not poller.listed:
+            engine._store.clear()
+            engine.trigger_rescan()
+        return await sweep(location, camera)
+
+    async def after_each_round(location: Location, seconds: float) -> None:
+        seen.append((_progress(engine), _rescan_in_flight(engine)))
+        if len(seen) == 2:
+            engine._stop.set()
+            return
+        # The wait itself: it returns at once for the rescan asked for.
+        await refresh(location, seconds)
+
+    engine._sweep_camera = flushed_mid_sweep  # type: ignore[method-assign]
+    engine._refresh_recent_until = after_each_round  # type: ignore[method-assign]
+    await asyncio.wait_for(engine._historical_loop(LOC), timeout=5.0)
+    assert seen == [
+        ((False, False, True), True),
+        ((True, True, False), False),
+    ]
+    assert len(poller.listed) == 2
+
+
+async def test_a_rescan_that_fails_is_no_longer_in_flight() -> None:
+    # A location whose endpoint stays down never finishes the rescan. Were
+    # it counted as in flight until it did, no later flush would be taken
+    # for as long as the endpoint stayed down. Its history still reads as
+    # loading.
+    class Unlistable(FakePoller):
+        def list_dates(self, location: str, camera: str) -> set[str]:
+            self.listed.append((location, camera))
+            raise ConnectionError("endpoint unreachable")
+
+    poller = Unlistable()
+    engine, _ = _engine(window=0, poller=poller)
+    pause = engine._pause
+    seen: list[tuple[bool, bool]] = []
+
+    async def after_each_failure(location: str, seconds: float) -> bool:
+        seen.append((_rescan_in_flight(engine), engine.historical_loading))
+        if len(seen) == 2:
+            engine._stop.set()
+            return False
+        return await pause(location, seconds)
+
+    engine._pause = after_each_failure  # type: ignore[method-assign]
+    # Asked for before the loop's first round, which so began before it:
+    # that round's failure is not the rescan's.
+    engine.trigger_rescan()
+    await asyncio.wait_for(engine._historical_loop(LOC), timeout=5.0)
+    assert seen == [(True, True), (False, True)]
+    assert len(poller.listed) == 2
+
+
 async def test_recent_refresh_with_no_time_left_returns_at_once() -> None:
     engine, poller = _engine(window=3, recent_refresh=1.0)
     await asyncio.wait_for(engine._refresh_recent_until(LOC, 0), timeout=1.0)
@@ -1217,6 +1343,44 @@ async def test_a_location_that_stays_down_logs_its_traceback_now_and_then(
     (back,) = logged.of("poll.current.recovered")
     assert back["location"] == "loc" and "failed_seconds" in back
     assert engine.s3_healthy is True
+
+
+@pytest.mark.parametrize(
+    ("error", "fault"),
+    [
+        (ConnectionError("connection reset"), "s3"),
+        (EndpointConnectionError(endpoint_url="https://s3.example"), "s3"),
+        (ClientError({"Error": {"Code": "AccessDenied"}}, "ListObjectsV2"), "s3"),
+        (S3Unavailable("loc"), "s3"),
+        (TruncatedListingError("stopped after 1 page(s)"), "s3"),
+        (TypeError("unhashable type: 'list'"), "app"),
+    ],
+    ids=["socket", "endpoint", "refused", "no-client", "truncated", "app"],
+)
+async def test_a_failed_cycle_says_whether_the_bucket_or_the_app_was_at_fault(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, fault: str
+) -> None:
+    # Any exception in a cycle marks the location unhealthy, which its pages
+    # show as "S3 unreachable". That is right for nearly all of them; for a
+    # fault in the app's own code the log line is the only place that can
+    # say so.
+    logged = _Logged()
+    monkeypatch.setattr(tasks, "log", logged)
+
+    class Failing(FakePoller):
+        def scan(self, location: str, prefix: str) -> ScanResult:
+            raise error
+
+    engine, _ = _engine(window=0, poller=Failing())
+
+    async def sleep(seconds: float) -> None:
+        engine._stop.set()
+
+    engine._sleep = sleep  # type: ignore[method-assign]
+    await asyncio.wait_for(engine._current_day_loop(LOC), timeout=5.0)
+    (line,) = logged.of("poll.current.error")
+    assert line["fault"] == fault
+    assert engine.s3_healthy is False
 
 
 async def test_a_loops_unchanged_listing_is_not_logged(
@@ -1422,6 +1586,37 @@ async def test_watchdog_looks_for_a_stall_until_stopped(
     engine._check_stall = check  # type: ignore[method-assign]
     await asyncio.wait_for(engine._watchdog_loop(), timeout=5.0)
     assert checks == 3
+
+
+async def test_a_loop_that_ends_while_the_engine_runs_is_logged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Every loop runs until the engine stops it. One that ended some other
+    # way logged nothing, and the work it did simply stopped.
+    logged = _Logged()
+    monkeypatch.setattr(tasks, "log", logged)
+    engine, _ = _engine(window=0)
+    bug = RuntimeError("a fault in the loop itself")
+
+    async def raises(location: Location) -> None:
+        raise bug
+
+    async def returns(location: Location) -> None:
+        return None
+
+    engine._historical_loop = raises  # type: ignore[method-assign]
+    engine._previous_day_loop = returns  # type: ignore[method-assign]
+    engine.start()
+    ended = [t for t in engine._tasks if "current" not in t.get_name()]
+    await asyncio.wait_for(asyncio.wait(ended[1:]), timeout=5.0)
+    # The loops still running are cancelled by the stop, which is how a
+    # loop is meant to end: nothing is logged for them.
+    await engine.stop()
+    lines = sorted(logged.of("poll.loop.exited"), key=lambda line: str(line["task"]))
+    assert lines == [
+        {"task": "poll-historical-loc", "location": "loc", "exc_info": bug},
+        {"task": "poll-previous-loc", "location": "loc", "exc_info": None},
+    ]
 
 
 class _HeldCache:

@@ -43,7 +43,8 @@ import json
 import os
 import shutil
 import time
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NewType
@@ -185,14 +186,31 @@ class DiskCache:
         log.info("cache.cleared", files=removed)
         return removed
 
-    def load_all(self) -> dict[tuple[str, str], dict[str, DateIndex]]:
-        """Load every cached slice. Bad files are skipped, not fatal."""
+    def load_all(
+        self, configured: Collection[tuple[str, str]] | None = None
+    ) -> dict[tuple[str, str], dict[str, DateIndex]]:
+        """Load every cached slice. Bad files are skipped, not fatal.
+
+        ``configured`` names the ``(location, camera)`` pairs the config
+        has; given it, the slices of any other are left unread. Nothing
+        lists a camera the config has dropped, so its slices would never be
+        checked against the bucket again: they would sit in memory and be
+        written back after every sweep. A slice that holds nothing is left
+        out as well (an older version could write one): it would put a date
+        with nothing on it on the calendar. Neither is deleted from the
+        volume; each is counted in one log line.
+        """
         result: dict[tuple[str, str], dict[str, DateIndex]] = {}
         if self._root is None or not self._root.exists():
             return result
+        unconfigured: Counter[tuple[str, str]] = Counter()
+        empty = 0
         for path in self._root.glob("*/*/*.json"):
             location, camera = path.parent.parent.name, path.parent.name
             date = path.stem
+            if configured is not None and (location, camera) not in configured:
+                unconfigured[location, camera] += 1
+                continue
             try:
                 index = _decode(json.loads(path.read_text()))
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -202,7 +220,18 @@ class DiskCache:
                 # bad cache file must cost a cold rescan, never a crash loop.
                 log.warning("cache.load.skip", path=str(path), error=str(exc))
                 continue
+            if index.is_empty:
+                empty += 1
+                continue
             result.setdefault((location, camera), {})[date] = index
+        if unconfigured:
+            log.info(
+                "cache.load.unconfigured",
+                slices=unconfigured.total(),
+                cameras=sorted(f"{loc}/{cam}" for loc, cam in unconfigured),
+            )
+        if empty:
+            log.info("cache.load.empty", slices=empty)
         return result
 
 

@@ -43,23 +43,27 @@ from dataclasses import dataclass
 from lsst.ts.rubintv.data.events import Event, SeqNum
 
 # day_obs is an ISO date; seq segment is digits or a word sentinel ("final").
-_DATE = r"\d{4}-\d{2}-\d{2}"
+# The digits are spelt out, not ``\d``, which also takes every other
+# script's digits: a date or seq would then have many spellings, each a date
+# or a slot of its own. The patterns are used with ``fullmatch``: ``$`` would
+# pass a key with a newline after its last character.
+_DATE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 
 _CHANNEL_RE = re.compile(
-    rf"^(?P<camera>[^/]+)/(?P<day_obs>{_DATE})/(?P<channel>[^/]+)/"
-    r"(?P<seq>\d+|[a-zA-Z]+)/(?P<filename>[^/]+)\.(?P<ext>[^./]+)$"
+    rf"(?P<camera>[^/]+)/(?P<day_obs>{_DATE})/(?P<channel>[^/]+)/"
+    r"(?P<seq>[0-9]+|[a-zA-Z]+)/(?P<filename>[^/]+)\.(?P<ext>[^./]+)"
 )
 
-_METADATA_RE = re.compile(rf"^(?P<camera>[^/]+)/(?P<day_obs>{_DATE})/metadata\.json$")
+_METADATA_RE = re.compile(rf"(?P<camera>[^/]+)/(?P<day_obs>{_DATE})/metadata\.json")
 
 _NR_MD_RE = re.compile(
-    rf"^(?P<camera>[^/]+)/(?P<day_obs>{_DATE})/night_report/"
-    r"(?P<filename>[^/]+)_md\.json$"
+    rf"(?P<camera>[^/]+)/(?P<day_obs>{_DATE})/night_report/"
+    r"(?P<filename>[^/]+)_md\.json"
 )
 
 _NR_PLOT_RE = re.compile(
-    rf"^(?P<camera>[^/]+)/(?P<day_obs>{_DATE})/night_report/"
-    r"(?P<group>[^/]+)/(?P<filename>[^/]+)\.(?P<ext>[^./]+)$"
+    rf"(?P<camera>[^/]+)/(?P<day_obs>{_DATE})/night_report/"
+    r"(?P<group>[^/]+)/(?P<filename>[^/]+)\.(?P<ext>[^./]+)"
 )
 
 
@@ -98,13 +102,14 @@ def is_day_obs(segment: str) -> bool:
 
 def parse_seq(raw: str) -> SeqNum:
     """Coerce a seq segment to int, or keep the sentinel string
-    (e.g. final)."""
-    return int(raw) if raw.isdigit() else raw
+    (e.g. final). Only ASCII digits make a number: ``str.isdigit`` alone
+    also takes other scripts' digits, and superscripts ``int`` can't read."""
+    return int(raw) if raw.isascii() and raw.isdigit() else raw
 
 
 def parse_channel_event(key: str) -> Event | None:
     """Parse a channel/per-day event key, or ``None`` if it doesn't match."""
-    m = _CHANNEL_RE.match(key)
+    m = _CHANNEL_RE.fullmatch(key)
     if m is None:
         return None
     # night_report keys also have a channel-like third segment; exclude them.
@@ -123,7 +128,7 @@ def parse_channel_event(key: str) -> Event | None:
 
 def parse_metadata(key: str) -> MetadataRef | None:
     """Parse a metadata.json key, or ``None``."""
-    m = _METADATA_RE.match(key)
+    m = _METADATA_RE.fullmatch(key)
     if m is None:
         return None
     return MetadataRef(camera=m.group("camera"), day_obs=m.group("day_obs"), key=key)
@@ -131,7 +136,7 @@ def parse_metadata(key: str) -> MetadataRef | None:
 
 def parse_night_report(key: str) -> NightReportRef | None:
     """Parse a night-report text item or plot key, or ``None``."""
-    m = _NR_MD_RE.match(key)
+    m = _NR_MD_RE.fullmatch(key)
     if m is not None:
         return NightReportRef(
             camera=m.group("camera"),
@@ -139,7 +144,7 @@ def parse_night_report(key: str) -> NightReportRef | None:
             key=key,
             is_text=True,
         )
-    m = _NR_PLOT_RE.match(key)
+    m = _NR_PLOT_RE.fullmatch(key)
     if m is not None:
         return NightReportRef(
             camera=m.group("camera"),

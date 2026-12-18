@@ -138,8 +138,10 @@ class AppState:
     a configured Redis is answering."""
     flush_historical: Callable[[], Awaitable[int]] | None = field(default=None)
     """Admin action: clear the disk + in-memory historical cache and trigger a
-    cold rescan. Returns the number of disk slices removed. Wired in the
-    lifespan where the cache/store/engine handles live."""
+    cold rescan. Returns the number of disk slices removed, or raises
+    ``data.tasks.RescanInFlight`` (nothing done) while an earlier flush's
+    rescan is still running. Wired in the lifespan where the
+    cache/store/engine handles live."""
     backfill_date: Callable[[str, str, str], Awaitable[int]] | None = field(
         default=None
     )
