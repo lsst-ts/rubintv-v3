@@ -4,6 +4,7 @@ import { useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { queryKeys } from "../lib/liveQuery";
 import { STALE, staleTimeForDate } from "../lib/queryClient";
+import { useLiveDay } from "../lib/liveDay";
 import { useLiveTopic } from "../lib/LiveContext";
 import { usePageTitle } from "../lib/usePageTitle";
 import { useMetadata } from "../lib/useMetadata";
@@ -20,6 +21,11 @@ import { ProxiedImg, ProxiedVideo } from "../components/ProxiedMedia";
 // there's no date picker — and a channelData live message invalidates the date
 // payload so a tile advances to a newer seq in place, no reload. This mirrors
 // the latest-seq resolution AllSky uses.
+//
+// The newest date is not always the night in progress: after a camera has been
+// idle past a day rollover its newest frames are days old. An embed has no
+// date chip to say so, so the mosaic names the date itself when it isn't the
+// live day (lib/liveDay), in the Channels grid's words.
 export function Mosaic() {
   const { location = "", camera = "" } = useParams();
   usePageTitle("Mosaic / Movies", camera);
@@ -37,6 +43,7 @@ export function Mosaic() {
   });
   // Always the newest date with data — the mosaic is live-only.
   const date = calendar?.dates[0] ?? "";
+  const liveDay = useLiveDay();
 
   // Live updates for this camera, so channelData lands in place.
   useLiveTopic({ topic: "camera", location, camera });
@@ -100,6 +107,15 @@ export function Mosaic() {
 
   return (
     <section className="mosaic-view">
+      {date !== "" && date !== liveDay && (
+        <div className="chc-dayobs chc-dayobs--past">
+          <span className="chc-dayobs-dot" aria-hidden="true" />
+          <span>
+            Latest data is from <strong>{date}</strong> — not the current
+            observing day
+          </span>
+        </div>
+      )}
       <div className="mosaic-grid card-grid">
         {tiles.length === 0 && date !== "" && (
           <p className="skeleton">No imagery yet for {date}.</p>

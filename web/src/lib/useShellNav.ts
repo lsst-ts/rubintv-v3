@@ -83,10 +83,12 @@ export interface ShellNav {
   cameraPending: boolean;
   // The shell-level date state, driving the topbar's date picker. `date` is
   // resolved the same way the Table view resolves it (URL ?date= → newest date
-  // → ""), so the picker, the table, and the channel views all agree. Only
-  // meaningful on a camera route with a per-date view; empty otherwise.
+  // → ""), so the picker, the table, and the channel views all agree. The
+  // Channels grid is the exception: it draws the newest date whatever the
+  // URL says, so there `date` is the newest too. Only meaningful on a camera
+  // route with a per-date view; empty otherwise.
   date: string;
-  // The date a link back into the Table or Channels should carry: `date`,
+  // The date a link back into the Table should carry: `date`,
   // or null when that is the camera's newest date. A Table URL with no ?date=
   // follows the newest night; one that names tonight stays on it for good, so
   // the newest date is never written into a link.
@@ -216,7 +218,13 @@ export function useShellNav(): ShellNav {
   // Resolve the shell date exactly as the Table view does: an explicit ?date=
   // in the URL, else the newest date with data, else "". Keeping this in one
   // place is what lets the picker, the table, and the channel views agree.
-  const date = searchParams.get("date") ?? calendarDates[0] ?? "";
+  //
+  // Not on the Channels grid, which always draws the newest date and has no
+  // use for ?date= (an old link may still carry one): there the header shows
+  // the date the grid does, not a date the grid isn't showing.
+  const onChannelGrid = pathname.endsWith("/channels");
+  const date =
+    (onChannelGrid ? null : searchParams.get("date")) ?? calendarDates[0] ?? "";
 
   // Compared with the camera's own newest date, also on a per-day channel
   // page, where `date` ranges over that channel's nights instead.

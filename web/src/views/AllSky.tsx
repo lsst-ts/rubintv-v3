@@ -1,11 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { queryKeys } from "../lib/liveQuery";
 import { STALE, staleTimeForDate } from "../lib/queryClient";
 import { useLiveDay } from "../lib/liveDay";
-import { useLive, useLiveTopic } from "../lib/LiveContext";
+import { useLive, useLiveTopic, useReconnects } from "../lib/LiveContext";
 import { usePageTitle } from "../lib/usePageTitle";
 import { DatePicker } from "../components/DatePicker";
 import { DownloadMovieLink } from "../components/DownloadMovieLink";
@@ -28,7 +28,8 @@ import { ProxiedImg, ProxiedVideo } from "../components/ProxiedMedia";
 //     that directly through the proxy — which resolves it by S3 prefix and so
 //     does NOT depend on the index/cache, which may be incomplete if the
 //     poller was interrupted before the final movie was recorded. Stills are
-//     not shown for past days.
+//     not shown for past days. A night whose final movie was never written
+//     says so once the request for it has failed.
 export function AllSky() {
   const { location = "", camera = "" } = useParams();
   const [params, setParams] = useSearchParams();
@@ -61,6 +62,16 @@ export function AllSky() {
   // Live updates for this camera, so channelData for today lands live.
   useLiveTopic({ topic: "camera", location, camera });
   const { disconnected } = useLive();
+
+  // Historical movies that failed to load. A past night's final movie is
+  // asked for without knowing it exists (see `tiles`), and for a night that
+  // never had one written the player would stay empty with nothing to say
+  // why. Kept with the count of reconnects as it was then, so a movie lost to
+  // a dropped connection is asked for again once the connection is back.
+  const reconnects = useReconnects();
+  const [noMovie, setNoMovie] = useState<string[]>([]);
+  const movieKey = (src: string) => `${reconnects} ${src}`;
+  const lacking = (t: Tile) => noMovie.includes(movieKey(t.src));
 
   const { data: payload } = useQuery({
     queryKey: queryKeys.datePayload(location, camera, date),
@@ -200,7 +211,12 @@ export function AllSky() {
         {calendar && tiles.length === 0 && date !== "" && (
           <p className="skeleton">No imagery yet for {date}.</p>
         )}
-        {tiles.map((t) => (
+        {tiles.filter(lacking).map((t) => (
+          <p key={t.channel} className="skeleton">
+            No movie for {date}.
+          </p>
+        ))}
+        {tiles.filter((t) => !lacking(t)).map((t) => (
           // One cell per tile: a column of the current day's wrapping row, or
           // (historical) the size container the movie caps itself against.
           <div key={t.channel} className="media-cell">
@@ -256,7 +272,26 @@ export function AllSky() {
                   // Loop the all-sky movie continuously. autoPlay needs muted
                   // to be allowed by browser policy; playsInline keeps it from
                   // going fullscreen on mobile.
-                  <ProxiedVideo src={t.src} controls loop autoPlay muted playsInline />
+                  <ProxiedVideo
+                    src={t.src}
+                    controls
+                    loop
+                    autoPlay
+                    muted
+                    playsInline
+                    // The night in progress has its movie in the index, so
+                    // a failure there is the transfer's, and the player's
+                    // to retry.
+                    onError={
+                      isNewest
+                        ? undefined
+                        : () =>
+                            setNoMovie((failed) => [
+                              ...failed,
+                              movieKey(t.src),
+                            ])
+                    }
+                  />
                 ) : (
                   <ProxiedImg src={t.src} alt={`${t.title} ${t.seq}`} />
                 )}

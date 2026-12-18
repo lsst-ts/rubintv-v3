@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "vitest";
 import {
   ariaKeys,
   comboKeys,
+  dialogOpen,
   keyHint,
   pageKeysPaused,
   pressed,
@@ -69,6 +70,16 @@ test("the page's keys pause under a modal", () => {
   modal.setAttribute("aria-modal", "true");
   document.body.append(modal);
   expect(pageKeysPaused()).toBe(true);
+});
+
+test("a pop-up dialog is open without pausing the page's keys", () => {
+  expect(dialogOpen()).toBe(false);
+  // As the date picker's: a dialog, but not a modal.
+  const popup = document.createElement("div");
+  popup.setAttribute("role", "dialog");
+  document.body.append(popup);
+  expect(dialogOpen()).toBe(true);
+  expect(pageKeysPaused()).toBe(false);
 });
 
 test("tooltip hints and aria-keyshortcuts name the keys", () => {

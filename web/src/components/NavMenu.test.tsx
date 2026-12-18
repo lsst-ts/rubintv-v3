@@ -108,7 +108,7 @@ test("Escape and an outside click close the drawer; inside clicks don't", async 
   const menu = await openMenu();
 
   // Interacting inside (the theme picker) keeps it open.
-  fireEvent.mouseDown(within(menu).getByRole("button", { name: "Dark theme" }));
+  fireEvent.pointerDown(within(menu).getByRole("button", { name: "Dark theme" }));
   expect(screen.queryByRole("menu")).not.toBeNull();
   // Other keys are ignored.
   fireEvent.keyDown(document, { key: "Enter" });
@@ -118,8 +118,24 @@ test("Escape and an outside click close the drawer; inside clicks don't", async 
   expect(screen.queryByRole("menu")).toBeNull();
 
   await openMenu();
-  fireEvent.mouseDown(screen.getByText("Page body"));
+  fireEvent.pointerDown(screen.getByText("Page body"));
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("on a site with one location, Home is that location's page", async () => {
+  // There Home only sends the visitor on to it (see views/Home).
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    const body = String(input).endsWith("/api/locations")
+      ? [{ name: "summit", title: "Summit", has_cluster_status: false }]
+      : {};
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+  }) as unknown as typeof fetch;
+  renderMenu();
+  const menu = await openMenu();
+  await within(menu).findByRole("menuitem", { name: "Summit" });
+  expect(
+    within(menu).getByRole("menuitem", { name: "Home" }).getAttribute("href"),
+  ).toBe("/summit");
 });
 
 test("the table row density is picked in the drawer and remembered", async () => {
@@ -209,4 +225,31 @@ test("its last entry opens the keyboard-shortcuts panel", async () => {
   fireEvent.click(entry);
   expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeDefined();
+});
+
+test("with the shortcuts panel opened over the drawer, Escape closes one at a time", async () => {
+  stub();
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <MemoryRouter>
+        <NavMenu />
+        <KeyboardHelp here={["anywhere"]} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await openMenu();
+  // ? opens the panel from anywhere, and leaves the drawer open under it.
+  fireEvent.keyDown(document.body, { key: "?" });
+  const panel = () =>
+    screen.queryByRole("dialog", { name: "Keyboard shortcuts" });
+  expect(panel()).not.toBeNull();
+  expect(screen.queryByRole("menu")).not.toBeNull();
+
+  // The panel is on top, so it goes first.
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(panel()).toBeNull();
+  expect(screen.queryByRole("menu")).not.toBeNull();
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
 });

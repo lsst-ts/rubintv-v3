@@ -8,7 +8,16 @@ import { wholeMetadata } from "../test-setup";
 
 // The live mosaic grid on its own: a tile per configured channel at its newest
 // seq, the file each asks for (per-seq extension, channel default, png/mp4),
-// metadata captions, and the empty state. The route itself is in routes.test.
+// metadata captions, the empty state, and the note of the date when the
+// newest night isn't the one in progress. The route itself is in routes.test.
+
+// Put the clock in the observing night of `day` (20:00 UTC on it), which makes
+// that day the live day. Only Date is faked; timers run as usual.
+function tonightIs(day: string) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(`${day}T20:00:00Z`));
+}
+afterEach(() => vi.useRealTimers());
 
 function stub({
   dates = ["2026-04-10"],
@@ -106,4 +115,25 @@ test("a camera with no data at all renders nothing yet", async () => {
   );
   expect(container.querySelector(".mosaic-tile")).toBeNull();
   expect(screen.queryByText(/No imagery yet/)).toBeNull();
+  expect(screen.queryByText(/Latest data is from/)).toBeNull();
+});
+
+test("frames from an earlier day are dated, as an embed has no header to", async () => {
+  // The camera has been idle since the 10th: its newest frames are days old.
+  tonightIs("2026-04-13");
+  stub();
+  renderMosaic();
+  await screen.findByRole("img", { name: "Monitor 252" });
+  const note = screen.getByText(/Latest data is from/);
+  expect(note.textContent).toBe(
+    "Latest data is from 2026-04-10 — not the current observing day",
+  );
+});
+
+test("the night in progress needs no date", async () => {
+  tonightIs("2026-04-10");
+  stub();
+  renderMosaic();
+  await screen.findByRole("img", { name: "Monitor 252" });
+  expect(screen.queryByText(/Latest data is from/)).toBeNull();
 });

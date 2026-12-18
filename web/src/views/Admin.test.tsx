@@ -11,6 +11,7 @@ import { MemoryRouter } from "react-router-dom";
 import { createQueryClient } from "../lib/queryClient";
 import { LiveProvider } from "../lib/LiveContext";
 import { applyLiveMessage, type LiveMessage } from "../lib/liveQuery";
+import { CONFIRM_SETTLE_MS } from "../components/ConfirmButton";
 import { Admin } from "./Admin";
 
 // Records POST bodies so we can assert what each control box sends.
@@ -79,6 +80,20 @@ function renderAdmin(qc: ReturnType<typeof createQueryClient>) {
       </LiveProvider>
     </QueryClientProvider>,
   );
+}
+
+// A guarded action's confirm button takes no press in its first moments, so
+// that a double-click on the button that arms it can't confirm. A test that
+// confirms one runs on a fake clock (which still moves with the real one, so
+// its awaits settle) and steps past that wait with `confirm`.
+const fakeClock = () => vi.useFakeTimers({ shouldAdvanceTime: true });
+afterEach(() => vi.useRealTimers());
+async function confirm(name: RegExp) {
+  const yes = await screen.findByRole("button", { name });
+  act(() => {
+    vi.advanceTimersByTime(CONFIRM_SETTLE_MS);
+  });
+  fireEvent.click(yes);
 }
 
 test("shows version, renders menu box, and sends the chosen value", async () => {
@@ -169,18 +184,16 @@ test("current values show on load, from the readbacks the server holds", async (
 });
 
 test("flush redis requires a confirm click before firing", async () => {
+  fakeClock();
   stub();
   const qc = createQueryClient();
   renderAdmin(qc);
 
   const flush = await screen.findByRole("button", { name: "Flush Redis" });
-  flush.click(); // arms, does not fire
+  fireEvent.click(flush); // arms, does not fire
   expect(posts.length).toBe(0);
 
-  const confirm = await screen.findByRole("button", {
-    name: /Flush Redis — confirm/,
-  });
-  confirm.click();
+  await confirm(/Flush Redis — confirm/);
   await waitFor(() => expect(posts.length).toBe(1));
   expect(posts[0].url).toContain("/admin/flush-redis");
 });
@@ -453,12 +466,11 @@ test("the witness detector is set from its own box", async () => {
 });
 
 test("reset head node and flush historical each fire after a confirm", async () => {
+  fakeClock();
   stub();
   renderAdmin(createQueryClient());
   fireEvent.click(await screen.findByRole("button", { name: "Reset Head Node" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Reset — confirm/ }),
-  );
+  await confirm(/Reset — confirm/);
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0].url).toContain("/admin/reset-head-node");
   expect((await statusIn("Reset Head Node")).textContent).toMatch(
@@ -466,9 +478,7 @@ test("reset head node and flush historical each fire after a confirm", async () 
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Flush historical cache" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Flush cache — confirm/ }),
-  );
+  await confirm(/Flush cache — confirm/);
   await waitFor(() => expect(posts).toHaveLength(2));
   expect(posts[1].url).toContain("/admin/flush-historical");
   // Without okText, the server's own detail is shown.
@@ -496,19 +506,19 @@ test.each([
 );
 
 test("an action that never reaches the server reports the error", async () => {
+  fakeClock();
   stub();
   failPosts("network");
   renderAdmin(createQueryClient());
   fireEvent.click(await screen.findByRole("button", { name: "Flush historical cache" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Flush cache — confirm/ }),
-  );
+  await confirm(/Flush cache — confirm/);
   expect((await statusIn("Flush historical cache")).textContent).toMatch(
     stamped("Failed — TypeError: offline"),
   );
 });
 
 test("a reply that says it didn't work reads as a failure", async () => {
+  fakeClock();
   stub();
   // The server answered, but with ok: false and no detail.
   const inner = globalThis.fetch;
@@ -521,9 +531,7 @@ test("a reply that says it didn't work reads as a failure", async () => {
   }) as typeof fetch;
   renderAdmin(createQueryClient());
   fireEvent.click(await screen.findByRole("button", { name: "Flush Redis" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Flush Redis — confirm/ }),
-  );
+  await confirm(/Flush Redis — confirm/);
   const msg = await statusIn("Flush Redis");
   expect(msg.textContent).toMatch(stamped("Done"));
   expect(msg.className).toContain("err");

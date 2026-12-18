@@ -3,6 +3,7 @@ import {
   fillTemplate,
   hasImageViewer,
   instanceEnv,
+  keepHeaderless,
   processingBanner,
 } from "./links";
 
@@ -169,5 +170,27 @@ describe("instanceEnv off localhost", () => {
     expect(instanceEnv()).toBe("prod");
     // Still dev when the deployment says so.
     expect(instanceEnv("summit", { env: "dev" })).toBe("dev");
+  });
+});
+
+describe("keepHeaderless", () => {
+  const embedded = new URLSearchParams("date=2026-04-10&headerless=true");
+
+  test("an embedded view's links carry the parameter on", () => {
+    expect(keepHeaderless("/local/auxtel/monitor/current", embedded)).toBe(
+      "/local/auxtel/monitor/current?headerless=true",
+    );
+    expect(keepHeaderless("/local/auxtel/monitor?seq=7", embedded)).toBe(
+      "/local/auxtel/monitor?seq=7&headerless=true",
+    );
+  });
+
+  test("links in the full app are left as they are", () => {
+    expect(keepHeaderless("/local/auxtel?date=x", new URLSearchParams())).toBe(
+      "/local/auxtel?date=x",
+    );
+    // Only "true" turns the shell off (see Layout).
+    const off = new URLSearchParams("headerless=false");
+    expect(keepHeaderless("/local/auxtel", off)).toBe("/local/auxtel");
   });
 });

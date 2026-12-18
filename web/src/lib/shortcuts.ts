@@ -140,6 +140,14 @@ export function pageKeysPaused(): boolean {
   return typingInField() || document.querySelector('[aria-modal="true"]') !== null;
 }
 
+// Whether any dialog is open, modal or not. The date picker's is a pop-up
+// over a page that still works, so it doesn't pause the page's keys as a
+// modal does. A key that would take the page somewhere else from under it
+// (the channel viewer's arrows) asks here as well, and waits for it to close.
+export function dialogOpen(): boolean {
+  return document.querySelector('[role="dialog"]') !== null;
+}
+
 export const isMac = () =>
   /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 

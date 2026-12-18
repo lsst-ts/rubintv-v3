@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
+import { keepHeaderless } from "../lib/links";
 import { queryKeys } from "../lib/liveQuery";
 import { STALE, staleTimeForDate } from "../lib/queryClient";
 import { useLiveTopic } from "../lib/LiveContext";
@@ -106,7 +107,10 @@ export function PerDayChannel({ live }: { live: boolean }) {
           <nav className="seq-nav">
             <Link
               className="seq-arrow seq-jump"
-              to={`/${location}/${camera}/${channel}/current`}
+              to={keepHeaderless(
+                `/${location}/${camera}/${channel}/current`,
+                params,
+              )}
               title="Jump to current"
               aria-label="Jump to current"
             >
@@ -126,7 +130,10 @@ export function PerDayChannel({ live }: { live: boolean }) {
                 {first !== null && (
                   <Link
                     className="amh-action amh-range"
-                    to={`/${location}/${camera}?date=${date}`}
+                    to={keepHeaderless(
+                      `/${location}/${camera}?date=${date}`,
+                      params,
+                    )}
                     title={`${seqs.size} exposures on ${date}: open the night in the table`}
                   >
                     Exposures #{first}
