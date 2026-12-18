@@ -20,16 +20,18 @@
 #                          the page's host; the app appends /client
 #                          (default: the app's prefix + /ws/ddv, without the
 #                          leading slash, e.g. rubintv/ws/ddv)
-#   RUBINTV_PATH_PREFIX    the app's own prefix (default: /rubintv), read only
-#                          to derive the two defaults above, so the build
-#                          follows the app to wherever it is served
+#   RUBINTV_PATH_PREFIX    the app's own prefix (default: SAFIR_PATH_PREFIX
+#                          if that is set, as the app itself reads it, else
+#                          /rubintv), read only to derive the two defaults
+#                          above, so the build follows the app to wherever
+#                          it is served
 set -ex
 
 DDV_REPO=${DDV_REPO:-https://github.com/ugyballoons/rubintv-ddv}
 DDV_DEPLOY_BRANCH=${DDV_DEPLOY_BRANCH:-main}
 # The prefix bare of its slashes, as the app normalises it; "" (no ":-")
 # stays empty and serves at the root.
-prefix=${RUBINTV_PATH_PREFIX-/rubintv}
+prefix=${RUBINTV_PATH_PREFIX-${SAFIR_PATH_PREFIX-/rubintv}}
 prefix=${prefix#/}
 prefix=${prefix%/}
 DDV_BASE_HREF=${DDV_BASE_HREF:-/${prefix:+$prefix/}ddv/}

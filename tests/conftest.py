@@ -143,7 +143,11 @@ def no_dotenv() -> Iterator[None]:
 # Every environment variable Settings reads: its ``RUBINTV_`` prefix and the
 # unprefixed names it takes from the Rapid Analysis environment.
 _SETTINGS_ENV_PREFIXES = ("RUBINTV_", "RA_REDIS_")
-_SETTINGS_ENV_NAMES = ("RAPID_ANALYSIS_LOCATION", "S3_ENDPOINT_URL")
+_SETTINGS_ENV_NAMES = (
+    "RAPID_ANALYSIS_LOCATION",
+    "S3_ENDPOINT_URL",
+    "SAFIR_PATH_PREFIX",
+)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -24,13 +24,15 @@
 The lifespan builds the pieces (S3 clients, the store and its disk cache,
 the WebSocket service, the Redis readers, the poll engine), starts the
 engine, the WebSocket service and the Redis readers in that order, and
-stops them in reverse at shutdown.
+stops them in reverse at shutdown. Each step of the shutdown runs whether
+or not the one before it failed.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+import inspect
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from importlib.resources import as_file, files
@@ -38,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 import lsst.ts.rubintv.api.guide as guide_api
+import structlog
 from fastapi import FastAPI, Request, WebSocket, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from lsst.ts.rubintv import __version__, legacy_redirects
@@ -188,7 +191,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     cache = DiskCache(settings.cache_dir)
     warm_start = False
     if cache.enabled:
-        snapshot = cache.load_all()
+        # Slices of a camera the config no longer has are left on disk and
+        # not loaded: nothing would list them again or show them.
+        snapshot = cache.load_all(
+            {(loc.name, cam.name) for loc in models.locations for cam in loc.cameras}
+        )
         store.load_snapshot(snapshot)
         loc_cams = len(snapshot)
         slices = sum(len(d) for d in snapshot.values())
@@ -204,13 +211,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             date_slices=slices,
         )
     else:
-        log.info("cache.disabled", reason="no cache_dir configured")
+        # With a directory configured, the cache has just warned that it
+        # couldn't be created (a pod with no volume at /scratch), and why.
+        log.info(
+            "cache.disabled",
+            reason=(
+                "no cache_dir configured"
+                if settings.cache_dir is None
+                else "cache_dir could not be created"
+            ),
+        )
 
     metadata = MetadataCache(s3, buckets)
     controls = ControlStore()
     detectors = DetectorStore()
     redis_link = RedisLink()
-    ws_service = WsService(store, controls, detectors, redis_link)
+    ws_service = WsService(store, controls, detectors, redis_link, models)
     block_names, guide = _build_guide(settings)
     state = AppState(
         settings=settings,
@@ -357,17 +373,39 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         log.info("shutdown.begin")
-        await redis_inputs.stop()
+        steps: list[tuple[str, Callable[[], object]]] = [
+            ("redis", redis_inputs.stop),
+        ]
         if guide is not None:
-            await guide.stop()
-        await block_names.stop()
-        await ws_service.stop()
-        await engine.stop()
-        await write_cache()
-        state.thumbs.close()
-        metadata.close()
-        s3.close()
+            steps.append(("guide", guide.stop))
+        steps += [
+            ("block names", block_names.stop),
+            ("websocket", ws_service.stop),
+            ("polls", engine.stop),
+            ("cache", write_cache),
+            ("thumbnails", state.thumbs.close),
+            ("metadata", metadata.close),
+            ("s3", s3.close),
+        ]
+        for name, step in steps:
+            await _shutdown_step(name, step)
         log.info("shutdown.complete")
+
+
+async def _shutdown_step(name: str, step: Callable[[], object]) -> None:
+    """Run one step of the shutdown; a failure is logged, not raised.
+
+    Each step stops or releases something of its own. Run one after
+    another with nothing between, the first to fail took the rest with it:
+    the cache went unwritten and the threads unstopped because, say, Redis
+    had gone.
+    """
+    try:
+        result = step()
+        if inspect.isawaitable(result):
+            await result
+    except Exception:
+        log.exception("shutdown.step.failed", step=name)
 
 
 def _describe_ws_protocol(app: FastAPI) -> None:
@@ -463,7 +501,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.websocket(f"{prefix}/ws/ddv/client")
     async def ddv_client_endpoint(socket: WebSocket) -> None:
-        await ddv_bridge.handle_client(socket)
+        # Who holds the socket (the login the ingress passes on) goes on
+        # every line logged while it is served.
+        user = socket.headers.get("x-auth-request-user")
+        with structlog.contextvars.bound_contextvars(user=user):
+            await ddv_bridge.handle_client(socket)
 
     @app.websocket(f"{prefix}/internal/ddv/worker")
     async def ddv_worker_endpoint(socket: WebSocket) -> None:

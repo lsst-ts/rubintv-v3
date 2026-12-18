@@ -200,6 +200,45 @@ async def test_readers_arriving_together_share_one_fetch(
     assert (len(heads), len(gets)) == (1, 1)
 
 
+async def test_a_hung_location_does_not_hold_up_anothers_metadata(s3: Any) -> None:
+    # Only so many fetches run at once, and every read starts with one (a
+    # cached night's too, for its HEAD). The allowance is each location's
+    # own: with one between them, an endpoint that stopped answering took
+    # every slot and no other location's metadata was served until its
+    # calls timed out.
+    release = threading.Event()
+    asked = threading.Semaphore(0)
+
+    class Hung:
+        def head_object(self, **_kwargs: object) -> None:
+            asked.release()
+            release.wait(60)
+            raise EndpointConnectionError(endpoint_url="https://s3.example")
+
+    class Pool:
+        def client_for(self, location: str) -> object:
+            return Hung() if location == "hung" else s3
+
+    buckets = {"hung": "elsewhere", "test": TEST_BUCKET}
+    cache = MetadataCache(Pool(), buckets)  # type: ignore[arg-type]
+    allowance = metadata_mod._FETCH_MAX_CONCURRENCY  # noqa: SLF001
+    # More dates than the hung location may fetch at once: its allowance is
+    # in use, and the rest wait for it.
+    stuck = [
+        asyncio.create_task(cache.get("hung", "lsstcam", f"2026-03-{day:02}"))
+        for day in range(1, allowance + 3)
+    ]
+    try:
+        for _ in range(allowance):
+            assert await asyncio.to_thread(asked.acquire, True, 30)
+        doc = await asyncio.wait_for(cache.get("test", "lsstcam", DATE), 30)
+        assert doc.data == ROWS
+    finally:
+        release.set()
+    results = await asyncio.gather(*stuck, return_exceptions=True)
+    assert all(isinstance(r, MetadataUnavailable) for r in results)
+
+
 async def test_a_reader_leaving_does_not_stop_the_fetch_for_the_rest(
     cache: MetadataCache, s3: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

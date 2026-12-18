@@ -41,18 +41,33 @@ which are joined under one "Efficiency" item. These are converted to the new
 shape here (``label`` is renamed to ``text`` so both paths emit one
 consistent links shape).
 
+Two things a writer may reasonably do are taken as meant, in either format.
+A links item may name its text ``label``, as the old format does. A
+key-values value may be a number, a boolean or null where a string is
+expected: it is shown as JSON spells it (``0.8``, ``true``), and a null as
+an empty value, so the key still shows.
+
 Format is chosen by JSON *shape* (list -> new, object -> old); the
-2026-01-08 cutoff is used only to flag a file whose shape disagrees with
-its date, which usually means malformed or hand-edited data.
+2026-01-08 cutoff is used only to note, at debug level, a file whose shape
+disagrees with its date. It is no warning: the old format is still what is
+written.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Annotated, Literal
 
 from lsst.ts.rubintv.logging import get_logger
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 log = get_logger(__name__)
 
@@ -75,9 +90,24 @@ _OLD_TEXT_KEY = "efficiency"
 _OLD_TEXT_TITLE = "Efficiency"
 
 
+def _is_control(char: str) -> bool:
+    """Whether ``char`` is an ASCII control character (tab and newline
+    among them)."""
+    return ord(char) < 0x20 or ord(char) == 0x7F
+
+
 class LinkItem(BaseModel):
     text: str
     url: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _label_is_text(cls, data: object) -> object:
+        """Take ``label`` for a missing ``text``: the old format's name for
+        it, which a writer of the new format may have kept."""
+        if isinstance(data, dict) and "text" not in data and "label" in data:
+            return {**data, "text": data["label"]}
+        return data
 
     @field_validator("url")
     @classmethod
@@ -90,6 +120,11 @@ class LinkItem(BaseModel):
         # *external* origin, so it must not pass as a site-relative path.
         if stripped.startswith("//"):
             raise ValueError(f"protocol-relative link url: {value!r}")
+        # A browser reads "\" as "/" and drops tabs and newlines before it
+        # resolves a URL, so "/\host/x" and "/<TAB>/host/x" are "//host/x"
+        # to it: another site. No real link holds either.
+        if "\\" in stripped or any(_is_control(char) for char in stripped):
+            raise ValueError(f"backslash or control character in link url: {value!r}")
         return value
 
 
@@ -100,11 +135,34 @@ class MultilineText(BaseModel):
     key: str | None = None
 
 
+def _as_text(value: object) -> object:
+    """A key-values value as the string to show for it.
+
+    A number or boolean is spelt as in JSON, and a null is the empty
+    string. Anything else is returned as it came: a string is what is
+    wanted, and a list or an object is left for validation to refuse.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, bool | int | float):
+        return json.dumps(value)
+    return value
+
+
 class KeyValuesText(BaseModel):
     type: Literal["keyvalues"]
     title: str
     content: dict[str, str]
     key: str | None = None
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _values_as_text(cls, value: object) -> object:
+        """Make strings of the scalar values, so that one number or null
+        among them doesn't cost the whole section."""
+        if isinstance(value, dict):
+            return {key: _as_text(item) for key, item in value.items()}
+        return value
 
 
 class LinksText(BaseModel):
@@ -135,7 +193,7 @@ def parse_text_items(
     """
     if isinstance(raw, list):
         if day_obs < NEW_FORMAT_CUTOFF:
-            log.warning(
+            log.debug(
                 "nr_text.shape_date_mismatch",
                 source=source,
                 day_obs=day_obs,
@@ -145,7 +203,7 @@ def parse_text_items(
         return _validate_items(raw, source=source)
     if isinstance(raw, dict):
         if day_obs >= NEW_FORMAT_CUTOFF:
-            log.warning(
+            log.debug(
                 "nr_text.shape_date_mismatch",
                 source=source,
                 day_obs=day_obs,

@@ -143,9 +143,10 @@ class StatusResponse(BaseModel):
     s3_healthy: bool
     """Whether every location's last current-day poll cycle reached S3.
     False means some bucket endpoint was unreachable (e.g. a connect
-    timeout); the frontend shows an 'S3 unreachable' alert beside the live
-    indicator. This and the five fields around it sum ``locations`` for a
-    page with no location in view: the worst of each."""
+    timeout); the frontend shows an 'S3 unreachable' alert in the topbar's
+    status row, beside the tab's connection notice. This and the five
+    fields around it sum ``locations`` for a page with no location in view:
+    the worst of each."""
     s3_slow: bool
     """Whether any location's last poll cycle succeeded but was unusually
     slow. True warns of a degrading link before it fails outright; the frontend

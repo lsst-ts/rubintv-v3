@@ -33,6 +33,11 @@ access log, standing in for uvicorn's plain-text one (silenced in
 ``configure_logging``): ``info``, except for routine traffic (see
 ``_routine``), which logs at ``debug``.
 
+An exception no handler caught is answered here, with the 500 Starlette
+would have sent plus the request id, and its traceback is logged here too,
+while the id is bound: the user who reports the failure has the id that
+finds it in the log.
+
 This is a plain ASGI middleware, not Starlette's BaseHTTPMiddleware
 (``@app.middleware("http")``). That one relays the body through a response
 of its own, which it ends normally even when the app raises mid-stream, so
@@ -51,6 +56,7 @@ import gzip
 import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from uuid import uuid4
 
 import structlog
@@ -73,6 +79,11 @@ class ResponseAborted(Exception):
     The raiser logs the cause, and ``CorrelationMiddleware`` swallows the
     exception so the server doesn't log a traceback for it as well.
     """
+
+
+# The body of a 500 for an exception no handler caught: what Starlette's
+# own error middleware sends.
+_ERROR_BODY = b"Internal Server Error"
 
 
 def response_bytes(headers: Headers) -> int | None:
@@ -154,12 +165,35 @@ class CorrelationMiddleware:
             await self.app(scope, receive, send_with_id)
         except Exception as exc:
             if not response_started:
-                # No handler caught it, so the 500 is sent by Starlette's
-                # error middleware, outside this one: without this line the
-                # request would be missing from the log. ``error`` ties it
-                # to the traceback the server logs next, which has no
-                # request id.
+                # No handler caught it. Starlette's error middleware, outside
+                # this one, would answer 500, but without the request id,
+                # and the request would be missing from the log. So the
+                # request gets its line here, and the traceback is logged
+                # while the id is still bound. (The server logs it again
+                # once the exception reaches it: plain text, with no id.)
                 log_request(500, None, error=type(exc).__name__)
+                log.exception(
+                    "http.request.unhandled",
+                    method=request.method,
+                    path=request.url.path,
+                )
+                # The same reply Starlette would send, plus the id; finding
+                # a response begun, it then sends nothing of its own. A
+                # client that has gone can't be told, and the exception
+                # raised must stay the handler's.
+                with suppress(Exception):
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 500,
+                            "headers": [
+                                (b"content-type", b"text/plain; charset=utf-8"),
+                                (b"content-length", b"%d" % len(_ERROR_BODY)),
+                                (b"x-request-id", request_id.encode("latin-1")),
+                            ],
+                        }
+                    )
+                    await send({"type": "http.response.body", "body": _ERROR_BODY})
                 raise
             # After the headers, returning with the response unfinished
             # makes the server close the connection mid-body.

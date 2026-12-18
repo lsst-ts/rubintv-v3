@@ -757,6 +757,22 @@ def test_impossible_date_422(seeded_client: TestClient) -> None:
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        f"{DATE}%0A",  # a trailing newline
+        "%EF%BC%92%EF%BC%90%EF%BC%92%EF%BC%96-04-10",  # full-width 2026
+        "%D9%A2%D9%A0%D9%A2%D9%A6-04-10",  # Arabic-Indic 2026
+    ],
+)
+def test_date_has_one_spelling(seeded_client: TestClient, spelling: str) -> None:
+    # Each of these is a real date to ``int()`` and to ``\d``, so it would be
+    # a second name for a day that already has one: its own S3 listing, its
+    # own memo slot, and a payload echoing a date no key is stored under.
+    resp = seeded_client.get(f"/api/locations/test/cameras/lsstcam/dates/{spelling}")
+    assert resp.status_code == 422
+
+
 def test_page_data_needs_no_worker_thread(
     seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -884,6 +900,50 @@ def test_proxy_reads_a_location_only_so_many_at_once(
     assert most == 2
 
 
+def test_night_report_text_is_read_a_location_only_so_many_at_once(
+    seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A report's text files are read from S3 as it is asked for, each read
+    # blocking a thread. They take the location's own threads, as the
+    # media proxy's reads do, so reports asked of an endpoint that has hung
+    # hold only that allowance and not a thread apiece of the executor the
+    # pollers list with.
+    state = seeded_client.app.state.app_state  # type: ignore[attr-defined]
+    state.proxy_threads = ProxyThreads(per_location=2)
+    client = state.s3.client_for("test")
+    real_get = client.get_object
+    answer = threading.Event()
+    lock = threading.Lock()
+    waiting = 0
+    most = 0
+
+    def _get(**kwargs: Any) -> Any:
+        nonlocal waiting, most
+        with lock:
+            waiting += 1
+            most = max(most, waiting)
+        answer.wait(60)
+        with lock:
+            waiting -= 1
+        return real_get(**kwargs)
+
+    monkeypatch.setattr(client, "get_object", _get)
+
+    report = f"/api/locations/test/cameras/lsstcam/nightly-summary/{DATE}"
+    with ThreadPoolExecutor(max_workers=5) as browser:
+        asked = [browser.submit(seeded_client.get, report) for _ in range(5)]
+        try:
+            deadline = time.monotonic() + 30
+            while waiting < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert waiting == 2
+        finally:
+            answer.set()
+        bodies = [f.result().json() for f in asked]
+    assert [len(body["text"]) for body in bodies] == [3] * 5
+    assert most == 2
+
+
 def test_night_report(seeded_client: TestClient) -> None:
     resp = seeded_client.get(
         f"/api/locations/test/cameras/lsstcam/nightly-summary/{DATE}"
@@ -969,7 +1029,11 @@ def test_proxy_streams_object(seeded_client: TestClient) -> None:
     )
     assert resp.status_code == 200
     assert resp.content == b"x"
-    assert "Cache-Control" in resp.headers
+    # Kept for an hour, and by the user's own browser only: the media is
+    # behind the login, so no cache shared between users may store it.
+    assert resp.headers["Cache-Control"] == (
+        "private, max-age=3600, stale-while-revalidate=86400"
+    )
     # The object's length is declared, so a server won't end a body that
     # stops short of it as if it were whole.
     assert resp.headers["Content-Length"] == "1"
@@ -1295,6 +1359,23 @@ def test_proxy_rejects_unsafe_seq_segment(seeded_client: TestClient) -> None:
     assert resp.status_code == 422
 
 
+def test_proxy_rejects_a_segment_ending_in_a_newline(
+    seeded_client: TestClient,
+) -> None:
+    # "$" in a pattern also matches before a final newline, so the allow-list
+    # has to match the whole segment for a control character to stay out of
+    # the key and the headers.
+    base = "/api/locations/test/cameras/lsstcam"
+    for path in (
+        f"channels/witness_detector%0A/{DATE}/000001/a.png",
+        f"channels/witness_detector/{DATE}/000001%0A/a.png",
+        f"channels/witness_detector/{DATE}/000001/a.png%0A",
+        f"nightly-summary/{DATE}/plot/Coverage%0A/x.png",
+    ):
+        resp = seeded_client.get(f"{base}/{path}")
+        assert resp.status_code == 422, path
+
+
 def test_night_report_plot_rejects_unsafe_segment(seeded_client: TestClient) -> None:
     # group flows into the S3 key directly; a quote-bearing group is 422.
     resp = seeded_client.get(
@@ -1341,6 +1422,53 @@ def test_proxy_no_extension_resolves_by_listing(
         resp.headers["Content-Disposition"]
         == f'inline; filename="lsstcam_witness_detector_{DATE}_000001.png"'
     )
+
+
+@pytest.mark.parametrize(
+    "stored_name",
+    [
+        'weird.png"; foo=bar',  # would close the quoted name and add a parameter
+        "weird.pńg",  # not Latin-1: can't be encoded into a header at all
+        "weird.tar gz",
+    ],
+)
+def test_proxy_download_name_never_takes_an_odd_extension_from_the_key(
+    seeded_client: TestClient, stored_name: str
+) -> None:
+    # A frame found by listing is named after the key it was stored under,
+    # and a key is whatever was uploaded. The name sent stays well-formed.
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.put_object(
+        Bucket=TEST_BUCKET,
+        Key=f"lsstcam/{DATE}/witness_detector/000031/{stored_name}",
+        Body=b"odd",
+    )
+    for filename in ("download", "image.png"):
+        resp = seeded_client.get(
+            f"/api/locations/test/cameras/lsstcam/channels/witness_detector/"
+            f"{DATE}/000031/{filename}"
+        )
+        assert resp.status_code == 200
+        assert resp.content == b"odd"
+        assert (
+            resp.headers["Content-Disposition"]
+            == f'attachment; filename="lsstcam_witness_detector_{DATE}_000031.bin"'
+        )
+
+
+def test_proxy_serves_configured_channels_only(seeded_client: TestClient) -> None:
+    # The channel is a segment of the prefix that gets listed, so a name the
+    # camera doesn't define would reach any object four levels deep under
+    # the camera and date: here, a night-report plot through the frame
+    # route. Refused like the thumbnail of such a channel.
+    base = "/api/locations/test/cameras/lsstcam/channels"
+    for filename in ("elana_coverage.png", "download"):
+        resp = seeded_client.get(f"{base}/night_report/{DATE}/Coverage/{filename}")
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "unknown channel: night_report"
+    # A per-day channel is one of the camera's, word seq and all.
+    movie = seeded_client.get(f"{base}/day_movie/{DATE}/final/day_movie.mp4")
+    assert movie.status_code == 200
 
 
 def test_proxy_listing_stays_inside_the_seq_it_was_asked_for(

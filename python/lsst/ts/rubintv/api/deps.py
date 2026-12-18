@@ -34,13 +34,16 @@ from fastapi import Depends, HTTPException, Request, status
 from lsst.ts.rubintv.config.models import Camera, Location, Models
 from lsst.ts.rubintv.state import AppState
 
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# ``[0-9]`` and ``fullmatch`` rather than ``\d`` and ``$``: ``\d`` takes any
+# Unicode digit and ``$`` allows a trailing newline, so one date could be
+# spelt many ways, each of them its own S3 listing and memo slot.
+_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 # A conservative allow-list for path segments that flow into S3 keys/prefixes
 # and response headers (channel, seq, night-report group/filename). Permit
 # only characters that appear in real keys — no "/", no "..", no control
 # chars — so a crafted segment can't traverse to another prefix or corrupt a
 # header.
-_SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SAFE_SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def safe_segment(value: str, *, field: str) -> str:
@@ -48,9 +51,10 @@ def safe_segment(value: str, *, field: str) -> str:
 
     ``..`` is rejected explicitly (it matches the char class) so a segment can
     never walk up a prefix, and control/quote characters that would break the
-    ``Content-Disposition`` header can't reach it.
+    ``Content-Disposition`` header can't reach it. The whole value must match
+    (``fullmatch``), so a trailing newline is refused too.
     """
-    if value == ".." or not _SAFE_SEGMENT_RE.match(value):
+    if value == ".." or not _SAFE_SEGMENT_RE.fullmatch(value):
         raise HTTPException(422, f"invalid {field}: {value!r}")
     return value
 
@@ -93,7 +97,7 @@ async def valid_date(date: str) -> str:
     S3 listing (see ``PollEngine.scan_date``), so enumeration of impossible
     dates would amplify cheap requests into S3 load. Require a real date.
     """
-    if not _DATE_RE.match(date):
+    if not _DATE_RE.fullmatch(date):
         # 422 Unprocessable Content (the status constant name varies across
         # Starlette versions, so use the code directly).
         raise HTTPException(422, f"date must be YYYY-MM-DD, got: {date}")

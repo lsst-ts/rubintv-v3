@@ -36,8 +36,10 @@ from typing import Any
 
 import boto3
 import pytest
+import structlog
 import yaml
 from fastapi.testclient import TestClient
+from lsst.ts.rubintv import app as app_mod
 from lsst.ts.rubintv import middleware
 from lsst.ts.rubintv.api import health
 from lsst.ts.rubintv.app import _resolve_models_path, create_app
@@ -283,6 +285,80 @@ def test_status_reports_cold_start_with_empty_cache_dir(tmp_path: Path) -> None:
         body = client.get("/api/health/status").json()
         assert body["cache_enabled"] is True
         assert body["warm_start"] is False
+
+
+def test_cache_disabled_gives_the_reason_that_applies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A pod with no volume has a cache directory configured (the default)
+    # that can't be created. Its log used to say none was configured.
+    reasons: list[object] = []
+
+    class Recorder:
+        def __getattr__(self, level: str) -> object:
+            def record(event: str, **fields: object) -> None:
+                if event == "cache.disabled":
+                    reasons.append(fields["reason"])
+
+            return record
+
+    monkeypatch.setattr(app_mod, "log", Recorder())
+    with run_app():
+        pass
+    in_the_way = tmp_path / "a-file"
+    in_the_way.write_text("")
+    with run_app(cache_dir=in_the_way / "cache") as client:
+        assert client.get("/api/health/status").json()["cache_enabled"] is False
+    assert reasons == ["no cache_dir configured", "cache_dir could not be created"]
+
+
+def test_a_shutdown_step_that_fails_does_not_cost_the_rest_their_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The first step to raise used to end the shutdown there: with Redis
+    # gone, say, the polls were never stopped, the cache never written and
+    # the threads never released. Each step now runs, and a failure is
+    # logged. One coroutine step and one plain one fail here.
+    ran: list[str] = []
+    logged: list[tuple[str, str, object]] = []
+
+    class Recorder:
+        def __getattr__(self, level: str) -> object:
+            return lambda event, **f: logged.append((level, event, f.get("step")))
+
+    async def redis_gone(self: object) -> None:
+        raise ConnectionError("redis gone")
+
+    def no_threads(self: object) -> None:
+        raise RuntimeError("already stopped")
+
+    def noting(name: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def step(self: object) -> Any:
+            ran.append(name)
+            return real(self)
+
+        return step
+
+    with run_app() as client:
+        state = client.app.state.app_state  # type: ignore[attr-defined]
+        monkeypatch.setattr(type(state.redis), "stop", redis_gone)
+        monkeypatch.setattr(type(state.thumbs), "close", no_threads)
+        for name, owner in (
+            ("websocket", type(state.ws)),
+            ("metadata", type(state.metadata)),
+            ("s3", type(state.s3)),
+        ):
+            method = "stop" if name == "websocket" else "close"
+            real = getattr(owner, method)
+            monkeypatch.setattr(owner, method, noting(name, real))
+        monkeypatch.setattr(app_mod, "log", Recorder())
+    assert ran == ["websocket", "metadata", "s3"]
+    assert logged == [
+        ("info", "shutdown.begin", None),
+        ("exception", "shutdown.step.failed", "redis"),
+        ("exception", "shutdown.step.failed", "thumbnails"),
+        ("info", "shutdown.complete", None),
+    ]
 
 
 def test_cache_usage_is_empty_when_cache_disabled() -> None:
@@ -684,6 +760,64 @@ def test_spa_serves_public_assets_from_dist_root(tmp_path: Path) -> None:
         assert "id=root" in client.get("/images/missing.jpg").text
 
 
+def test_spa_serves_nothing_from_outside_the_build(tmp_path: Path) -> None:
+    # Only files inside the build directory go out as files. A path that
+    # climbs out of it (".." written with escapes reaches the handler, where
+    # a bare "../" is resolved away before routing) or a link inside it that
+    # points elsewhere gets the page, as any unknown path does.
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><div id=root></div>")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("not for serving")
+    (tmp_path / "secret.txt").write_text("not for serving")
+    (dist / "link.txt").symlink_to(outside / "secret.txt")
+    (dist / "linked").symlink_to(outside, target_is_directory=True)
+
+    with run_app(spa_dist=dist) as client:
+        for path in (
+            "/%2e%2e/secret.txt",
+            "/%2E%2E/outside/secret.txt",
+            "/images/%2e%2e/%2e%2e/secret.txt",
+            "/link.txt",
+            "/linked/secret.txt",
+        ):
+            resp = client.get(path)
+            assert "not for serving" not in resp.text, path
+            assert "id=root" in resp.text, path
+
+
+def test_spa_path_with_a_nul_is_not_found(tmp_path: Path) -> None:
+    # No file can be looked up under such a name (the lookup raises), and no
+    # page has one: a 404, not an unhandled error.
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><div id=root></div>")
+
+    with run_app(spa_dist=dist) as client:
+        assert client.get("/summit%00").status_code == 404
+        assert client.get("/images/a%00.jpg").status_code == 404
+
+
+def test_spa_index_html_by_name_is_the_rendered_page(tmp_path: Path) -> None:
+    # The file as built has "./" URLs and no deployment block, and sent as a
+    # file it would carry neither no-cache nor the frame policy. Asked for
+    # by name it is the same response as any page.
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text(VITE_INDEX)
+
+    with run_app(spa_dist=dist) as client:
+        page = client.get("/summit/lsstcam")
+        for path in ("/index.html", "/%2e/index.html"):
+            named = client.get(path)
+            assert named.text == page.text, path
+            assert deployment_block(named.text)["prefix"] == "/rubintv"
+            assert named.headers["Cache-Control"] == "no-cache"
+            assert named.headers["Content-Security-Policy"] == "frame-ancestors 'self'"
+
+
 # The shape of Vite's index.html with the relative base the build uses: every
 # URL is page-relative ("./").
 VITE_INDEX = (
@@ -770,6 +904,40 @@ def test_spa_catch_all_does_not_shadow_api(tmp_path: Path) -> None:
         assert client.get("/api/locations").status_code == 200
 
 
+def test_spa_refuses_only_the_backends_own_first_segments(tmp_path: Path) -> None:
+    # The config loader reserves these words as whole names, so a location
+    # may be called "wstest" or "internal2": its pages must load. The words
+    # themselves, alone or leading a longer path, are never a page.
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html>SPA")
+
+    with run_app(spa_dist=dist) as client:
+        for path in (
+            "/wstest",
+            "/wstest/lsstcam",
+            "/internal2",
+            "/apiary/auxtel",
+            "/ddv2",
+            "/exp_checker_notes",
+        ):
+            resp = client.get(path)
+            assert resp.status_code == 200, path
+            assert "SPA" in resp.text, path
+        for path in (
+            "/api",
+            "/api/no-such-route",
+            "/ws",
+            "/ws/anything",
+            "/ddv/index.html",
+            "/exp_checker",
+            "/internal/ddv/worker",
+        ):
+            resp = client.get(path)
+            assert resp.status_code == 404, path
+            assert "SPA" not in resp.text, path
+
+
 def test_empty_prefix_serves_everything_from_the_root(tmp_path: Path) -> None:
     # With no prefix the SPA owns "/" itself: no redirect into a prefix, and
     # the API sits at /api.
@@ -816,13 +984,19 @@ def _stream_app(fail: Exception | None, before_headers: bool = False) -> Starlet
     )
 
 
-async def _drive(app: ASGIApp, accept_encoding: str = "identity") -> list[Message]:
+async def _drive(
+    app: ASGIApp,
+    accept_encoding: str = "identity",
+    sent: list[Message] | None = None,
+) -> list[Message]:
     """Run one GET through ``app`` at the ASGI level; return what it sent.
 
     A test client can't tell a finished response from one left unfinished,
     which is the whole difference here, so the messages are read directly.
+    A caller expecting the app to raise passes its own ``sent`` to read.
     """
-    sent: list[Message] = []
+    if sent is None:
+        sent = []
     scope: dict[str, Any] = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.4"},
@@ -886,27 +1060,38 @@ async def test_an_abort_before_the_headers_is_an_ordinary_error() -> None:
 async def test_a_request_no_handler_answered_is_still_logged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # An exception nothing catches is answered 500 by Starlette's error
+    # An exception nothing catches was answered 500 by Starlette's error
     # middleware, outside this one, so the request had no http.request line:
-    # the log undercounted failures just when there were most. It now gets
-    # one, with the exception's type to tie it to the server's traceback.
+    # the log undercounted failures just when there were most. It gets one,
+    # with the exception's type, and then a line of its own for the
+    # traceback.
     logged: list[dict[str, Any]] = []
 
     class Recorder:
         def __getattr__(self, level: str) -> object:
-            return lambda event, **f: logged.append({"level": level, **f})
+            return lambda event, **f: logged.append(
+                {"level": level, "event": event, **f}
+            )
 
     monkeypatch.setattr(middleware, "log", Recorder())
     app = _stream_app(fail=RuntimeError("boom"), before_headers=True)
     with pytest.raises(RuntimeError):
         await _drive(app)
-    (line,) = logged
+    line, traceback = logged
     assert (line["level"], line["status"], line["error"]) == (
         "info",
         500,
         "RuntimeError",
     )
     assert (line["path"], line["bytes"]) == ("/", None)
+    # ``exception`` is the level that logs the traceback of the error being
+    # handled.
+    assert traceback == {
+        "level": "exception",
+        "event": "http.request.unhandled",
+        "method": "GET",
+        "path": "/",
+    }
 
     # Once the headers are out the request is already logged, with the
     # status it began with; the error still reaches the server.
@@ -914,6 +1099,67 @@ async def test_a_request_no_handler_answered_is_still_logged(
     with pytest.raises(RuntimeError):
         await _drive(_stream_app(fail=RuntimeError("boom")))
     assert [line["status"] for line in logged] == [200]
+
+
+async def test_an_unhandled_error_is_answered_and_logged_with_the_request_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The user who meets a 500 can quote its X-Request-ID, and the traceback
+    # in the log carries the same id: it is logged while the id is bound.
+    # The reply is otherwise the one Starlette's error middleware sends.
+    bound_when_logged: list[object] = []
+
+    class Recorder:
+        def __getattr__(self, level: str) -> object:
+            def record(event: str, **_fields: object) -> None:
+                if event == "http.request.unhandled":
+                    bound = structlog.contextvars.get_contextvars()
+                    bound_when_logged.append(bound.get("request_id"))
+
+            return record
+
+    monkeypatch.setattr(middleware, "log", Recorder())
+    app = _stream_app(fail=RuntimeError("boom"), before_headers=True)
+    sent: list[Message] = []
+    with pytest.raises(RuntimeError, match="boom"):
+        await _drive(app, sent=sent)
+    start, body = sent
+    assert start["status"] == 500
+    headers = Headers(raw=start["headers"])
+    assert headers["content-type"] == "text/plain; charset=utf-8"
+    assert (body["body"], body.get("more_body", False)) == (
+        b"Internal Server Error",
+        False,
+    )
+    assert headers["content-length"] == str(len(body["body"]))
+    request_id = headers["x-request-id"]
+    assert request_id and bound_when_logged == [request_id]
+    # Nothing stays bound for whatever the task serves next.
+    assert "request_id" not in structlog.contextvars.get_contextvars()
+
+
+async def test_an_unhandled_error_stays_the_one_raised_when_the_client_has_gone() -> (
+    None
+):
+    # The 500 can't be delivered to a peer that has left; what reaches the
+    # server is still the handler's exception, not the failed send.
+    app = CorrelationMiddleware(_stream_app(RuntimeError("boom"), before_headers=True))
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def gone(message: Message) -> None:
+        raise OSError("client disconnected")
+
+    scope: dict[str, Any] = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "query_string": b"",
+        "headers": [],
+    }
+    with pytest.raises(RuntimeError, match="boom"):
+        await app(scope, receive, gone)
 
 
 def _compressing_app(response: Callable[[], Response]) -> Starlette:

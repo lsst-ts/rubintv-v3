@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The Rapid Analysis environment sets ``RAPID_ANALYSIS_LOCATION`` to its own
@@ -58,7 +58,8 @@ class Settings(BaseSettings):
     Environment variables are prefixed ``RUBINTV_`` (e.g.
     ``RUBINTV_PATH_PREFIX``). The exceptions are the names the deployment
     already supplies: ``RAPID_ANALYSIS_LOCATION`` for the site,
-    ``S3_ENDPOINT_URL`` and ``RA_REDIS_HOST``/``_PASSWORD``/``_PORT``.
+    ``S3_ENDPOINT_URL``, ``RA_REDIS_HOST``/``_PASSWORD``/``_PORT`` and
+    ``SAFIR_PATH_PREFIX`` (read when ``RUBINTV_PATH_PREFIX`` is unset).
     """
 
     model_config = SettingsConfigDict(
@@ -103,7 +104,10 @@ class Settings(BaseSettings):
             return _RAPID_ANALYSIS_SITE_ALIASES.get(value, value)
         return value
 
-    path_prefix: str = "/rubintv"
+    path_prefix: str = Field(
+        "/rubintv",
+        validation_alias=AliasChoices("RUBINTV_PATH_PREFIX", "SAFIR_PATH_PREFIX"),
+    )
     """URL prefix the whole app is served under (``RUBINTV_PATH_PREFIX``).
 
     The deployment mounts everything — API, WebSockets, sub-apps, and the SPA
@@ -111,7 +115,13 @@ class Settings(BaseSettings):
     external deep links resolve. A deployment sharing its host with another
     picks its own (summit dev serves at ``/rubintv-dev``). Normalised to a
     leading ``/`` and no trailing one (``rubintv-dev/`` reads as
-    ``/rubintv-dev``); ``""`` or ``/`` serves at the root."""
+    ``/rubintv-dev``); ``""`` or ``/`` serves at the root.
+
+    ``SAFIR_PATH_PREFIX`` is read when ``RUBINTV_PATH_PREFIX`` is not set:
+    it is the name the Phalanx chart injects (the previous app read it), so
+    a deployment whose values set only the ingress path is served where its
+    ingress routes. The app's own variable wins when both are set, an empty
+    one included."""
 
     @field_validator("path_prefix")
     @classmethod
@@ -152,7 +162,20 @@ class Settings(BaseSettings):
     """PVC cache directory for warm starts. Defaults to /scratch, the PVC
     mount used in deployments. A missing directory is created; when it
     can't be (pods without a PVC, local dev) the cache disables itself with
-    a ``cache.disabled`` warning. ``None`` disables it explicitly."""
+    a ``cache.disabled`` warning. ``None`` disables it explicitly, and so
+    does an empty ``RUBINTV_CACHE_DIR``."""
+
+    @field_validator("cache_dir", mode="before")
+    @classmethod
+    def _empty_cache_dir_is_none(cls, value: object) -> object:
+        """Read an empty value as "no cache".
+
+        As a path the empty string is ``.``: the cache would be written
+        into whatever directory the process started in.
+        """
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     redis_url: str | None = None
     """Redis connection URL. ``None`` disables detector/admin live updates,
@@ -257,9 +280,11 @@ class Settings(BaseSettings):
     """How often to re-fetch the block names from Zephyr and Jira when
     their tokens are configured."""
 
-    poll_interval_seconds: float = 1.0
+    poll_interval_seconds: float = Field(1.0, gt=0)
     """Seconds the current-day poller sleeps between cycles. A cycle's own
-    time comes on top, so cycles start further apart than this."""
+    time comes on top, so cycles start further apart than this. Must be
+    above zero: the poll can't be switched off, and with no sleep it would
+    list S3 without pause."""
 
     recent_window_days: int = 30
     """The recent window, in observing-days. Each round of the historical
@@ -268,14 +293,14 @@ class Settings(BaseSettings):
     the periodic recent pass re-lists them. ``0`` disables both (full sweep
     only)."""
 
-    previous_day_refresh_seconds: float = 2 * 60
+    previous_day_refresh_seconds: float = Field(2 * 60, ge=0)
     """How often the previous observing day is re-scanned. It goes on
     changing after rollover (final movies, analysis backlogs clearing,
     metadata rewrites), so it has a cadence of its own, between the current
     day's and the recent window's: one listing per camera. ``0`` disables it
     (the previous day is then scanned with the recent window)."""
 
-    recent_refresh_seconds: float = 2 * 60 * 60
+    recent_refresh_seconds: float = Field(2 * 60 * 60, ge=0)
     """How often the recent window is re-scanned between full sweeps. Recent
     dates are mutable, so they are re-checked far more often than the 12h
     back-catalogue refresh. The window leaves out the days a faster loop

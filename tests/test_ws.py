@@ -352,6 +352,79 @@ def test_ws_bad_frame_gets_error(ws_client) -> None:  # type: ignore[no-untyped-
         assert msg["type"] == "error"
 
 
+@pytest.mark.parametrize(
+    ("named", "message"),
+    [
+        (
+            {"topic": "camera", "location": "nowhere", "camera": "lsstcam"},
+            "unknown location: nowhere",
+        ),
+        (
+            {"topic": "camera", "location": "test", "camera": "nocam"},
+            "unknown camera 'nocam' at location 'test'",
+        ),
+        (
+            {"topic": "nightReport", "location": "test", "camera": "nocam"},
+            "unknown camera 'nocam' at location 'test'",
+        ),
+        (
+            {"topic": "camera", "location": "test"},
+            "unknown camera None at location 'test'",
+        ),
+    ],
+)
+def test_ws_subscription_to_what_the_config_lacks_is_refused(
+    ws_client: tuple[TestClient, Any], named: dict[str, str], message: str
+) -> None:
+    # Nothing is ever published for a location or camera the config doesn't
+    # have, so such a topic would sit in the registry for the life of the
+    # connection, one for every name a client cared to make up. The client
+    # is told, and the connection carries on.
+    client, _ = ws_client
+    manager = client.app.state.app_state.ws.manager  # type: ignore[attr-defined]
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"action": "subscribe", **named})
+        assert ws.receive_json() == {
+            "type": "error",
+            "location": None,
+            "camera": None,
+            "date": None,
+            "data": None,
+            "message": message,
+        }
+        assert manager._by_topic == {}  # noqa: SLF001
+        _subscribe_camera(ws)
+        assert set(manager._by_topic) == {
+            "camera|test|lsstcam",
+            "admin||",
+        }  # noqa: SLF001
+
+
+def test_ws_log_lines_say_whose_connection_it_is(
+    ws_client: tuple[TestClient, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The ingress passes the login on with the handshake. Without it on the
+    # lines, a connection in the log is a UUID that belongs to nobody.
+    logged: list[tuple[str, object]] = []
+
+    class Recorder:
+        def __getattr__(self, level: str) -> Any:
+            return lambda event, **fields: logged.append((event, fields["user"]))
+
+    monkeypatch.setattr(manager_mod, "log", Recorder())
+    client, _ = ws_client
+    with client.websocket_connect("/ws", headers={"X-Auth-Request-User": "merlin"}):
+        pass
+    with client.websocket_connect("/ws"):
+        pass
+    assert logged == [
+        ("ws.connect", "merlin"),
+        ("ws.disconnect", "merlin"),
+        ("ws.connect", None),
+        ("ws.disconnect", None),
+    ]
+
+
 async def test_send_loop_counts_frames_and_bytes() -> None:
     # The send loop records what it put on the wire so ws.disconnect can
     # report a connection's total cost.
@@ -570,6 +643,53 @@ async def test_ws_service_stop_before_start_is_a_no_op() -> None:
     await service.stop()
 
 
+async def test_a_pump_that_ends_by_itself_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The pump is the one task every live update passes through. Should it
+    # end, by an error or by returning, pages simply stop being told of
+    # changes: the log has to say so. Being cancelled at shutdown is how it
+    # is meant to end, and is not reported.
+    logged: list[tuple[str, str, dict[str, object]]] = []
+
+    class Recorder:
+        def __getattr__(self, level: str) -> Any:
+            return lambda event, **fields: logged.append((level, event, fields))
+
+    monkeypatch.setattr(handler_mod, "log", Recorder())
+
+    async def broken(self: WsService) -> None:
+        raise RuntimeError("bus gone")
+
+    async def returns(self: WsService) -> None:
+        return None
+
+    for pump in (broken, returns):
+        monkeypatch.setattr(WsService, "_pump", pump)
+        service = WsService(EventStore(), None, None)  # type: ignore[arg-type]
+        service.start()
+        task = service._pump_task  # noqa: SLF001
+        assert task is not None
+        await asyncio.wait([task])
+        await asyncio.sleep(0)  # let its done callback run
+    assert [(level, event, f["task"], f["error"]) for level, event, f in logged] == [
+        ("error", "background.task.exited", "ws-bus-pump", "RuntimeError('bus gone')"),
+        ("error", "background.task.exited", "ws-bus-pump", None),
+    ]
+    assert isinstance(logged[0][2]["exc_info"], RuntimeError)
+    assert logged[1][2]["exc_info"] is False
+
+    logged.clear()
+    monkeypatch.undo()
+    monkeypatch.setattr(handler_mod, "log", Recorder())
+    service = WsService(EventStore(), None, None)  # type: ignore[arg-type]
+    service.start()
+    await asyncio.sleep(0)
+    await service.stop()
+    await asyncio.sleep(0)
+    assert logged == []
+
+
 def test_ws_client_that_falls_behind_is_closed_and_can_reconnect(
     ws_client: tuple[TestClient, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -611,6 +731,7 @@ class _StuckSocket:
     def __init__(self) -> None:
         self.closed: tuple[int, str | None] | None = None
         self.never = asyncio.Event()
+        self.headers: dict[str, str] = {}
 
     async def accept(self) -> None:
         pass

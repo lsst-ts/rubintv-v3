@@ -23,6 +23,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 import uvicorn
 from lsst.ts.rubintv import run_rubintv
@@ -69,9 +71,33 @@ def test_main_serves_the_app_with_the_parsed_flags(
     assert calls == [
         (
             "lsst.ts.rubintv.main:app",
-            {"host": "0.0.0.0", "port": 8080, "log_level": "debug"},
+            {
+                "host": "0.0.0.0",
+                "port": 8080,
+                "log_level": "debug",
+                "workers": 1,
+                "timeout_graceful_shutdown": 20,
+            },
         )
     ]
+
+
+def test_the_server_is_one_process_with_a_bounded_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The index, the pollers and the WebSocket registry are one process's:
+    # WEB_CONCURRENCY, which uvicorn reads when not told a number, must not
+    # start several. And uvicorn waits without limit for requests in flight
+    # unless told otherwise: a slow download could outlast the pod's 30 s
+    # grace period, and the kill that follows skips the app's cleanup.
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.append((app, kw)))
+    monkeypatch.setenv("WEB_CONCURRENCY", "4")
+    run_rubintv.run_rubintv()
+    ((app, kwargs),) = calls
+    config = uvicorn.Config(app, **kwargs)
+    assert config.workers == 1
+    assert config.timeout_graceful_shutdown == 20
 
 
 def test_env_log_level_trace_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,20 +106,55 @@ def test_env_log_level_trace_is_accepted(monkeypatch: pytest.MonkeyPatch) -> Non
     assert parse_args([]).log_level == "trace"
 
 
-def test_env_log_level_invalid_errors_cleanly(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("asked", "level"),
+    [
+        ("WARN", "warning"),
+        ("warn", "warning"),
+        ("FATAL", "critical"),
+        (" Info ", "info"),
+    ],
+)
+def test_env_log_level_takes_the_stdlibs_other_names(
+    monkeypatch: pytest.MonkeyPatch, asked: str, level: str
+) -> None:
+    # WARN and FATAL are level names to Python's logging (and to the app's
+    # own log setup, which reads the same variable) but not to uvicorn:
+    # they reach it as the names it knows.
+    monkeypatch.setenv("RUBINTV_LOG_LEVEL", asked)
+    assert parse_args([]).log_level == level
+    assert parse_args(["-l", asked.strip()]).log_level == level
+
+
+@pytest.mark.parametrize("asked", ["verbose", ""])
+def test_env_log_level_invalid_falls_back_to_info(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], asked: str
 ) -> None:
     # argparse never validates defaults against choices, so a typo'd env
-    # level must be caught explicitly — a clean usage error, not a KeyError
-    # deep inside uvicorn.
-    monkeypatch.setenv("RUBINTV_LOG_LEVEL", "verbose")
+    # level must be caught explicitly, not left to a KeyError deep inside
+    # uvicorn. Caught, it must not stop the pod either (it would restart
+    # for ever): the server runs at "info" and says why.
+    monkeypatch.setenv("RUBINTV_LOG_LEVEL", asked)
+    assert parse_args([]).log_level == "info"
+    said = capsys.readouterr().err
+    assert f"$RUBINTV_LOG_LEVEL: unknown level {asked!r}, using 'info'" in said
+
+
+def test_log_level_flag_invalid_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A flag is typed by whoever is watching the command fail.
+    monkeypatch.delenv("RUBINTV_LOG_LEVEL", raising=False)
     with pytest.raises(SystemExit):
-        parse_args([])
+        parse_args(["-l", "verbose"])
 
 
-def test_log_level_flag_beats_bad_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_log_level_flag_beats_bad_env(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("RUBINTV_LOG_LEVEL", "verbose")
     assert parse_args(["-l", "debug"]).log_level == "debug"
+    assert capsys.readouterr().err == ""
 
 
 def test_configure_logging_accepts_trace(monkeypatch: pytest.MonkeyPatch) -> None:
