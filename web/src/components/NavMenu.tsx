@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ThemeToggle } from "./ThemeToggle";
 import { DensityToggle } from "./DensityToggle";
 import { AutoHideToggle } from "./AutoHideToggle";
 import { api } from "../lib/api";
+import { homePath } from "../lib/links";
 import { queryKeys } from "../lib/liveQuery";
 import { STALE } from "../lib/queryClient";
+import { useDismiss } from "../lib/useDismiss";
 import { useSubapps } from "../lib/useSubapps";
 import { useGuideConfig } from "../lib/useGuide";
 import { openKeyboardHelp } from "../lib/keyboardHelp";
-import { ariaKeys, keyHint, pressed } from "../lib/shortcuts";
+import { ariaKeys, keyHint } from "../lib/shortcuts";
 
 // NavMenu — a single hamburger button that opens a compact drawer, replacing
 // the app-shell sidebar. It consolidates wayfinding (Home, every location, and
@@ -35,22 +37,11 @@ export function NavMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  // Close on outside click / Escape while open.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (pressed(e, "close")) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  // Close on outside click / Escape while open. Through useDismiss, which
+  // gives the drawer its place among the open overlays: with the shortcuts
+  // panel opened over it (by ?), Escape closes the panel, and the drawer only
+  // on the next press.
+  useDismiss(open, ref, () => setOpen(false));
 
   const { data: locations } = useQuery({
     queryKey: queryKeys.locations(),
@@ -109,7 +100,13 @@ export function NavMenu() {
 
       {open && (
         <div className="navmenu-pop" role="menu">
-          <Link className="navmenu-link" to="/" role="menuitem" onClick={close}>
+          {/* On a site with one location, that location's page (homePath). */}
+          <Link
+            className="navmenu-link"
+            to={homePath(locs)}
+            role="menuitem"
+            onClick={close}
+          >
             Home
           </Link>
 

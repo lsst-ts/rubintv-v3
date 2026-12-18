@@ -30,10 +30,18 @@ function slug(s: string): string {
 function safeHref(url: string): string | undefined {
   const u = url.trim();
   if (/^https?:\/\//i.test(u)) return url;
-  // "//host/path" starts with a slash and names another site; the server
-  // turns it away for the same reason.
-  if (u.startsWith("/") && !u.startsWith("//")) return url;
-  return undefined;
+  if (!u.startsWith("/")) return undefined;
+  // A leading slash doesn't make a path on this site. "//host/path" names
+  // another one, and so do "/\host/path" and "/<TAB>/host/path": a browser
+  // reads a backslash as a slash and drops tabs and newlines before it
+  // resolves a link. So ask what a browser would make of it, and pass only
+  // what stays on this origin; the server turns the same links away.
+  try {
+    const here = window.location.origin;
+    return new URL(url, here).origin === here ? url : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // One text section's body. Discriminated on `type` (paragraph / key-values /
@@ -221,7 +229,18 @@ function buildTabs(data: NightReportOut): Tab[] {
 export function NightReport() {
   const { location = "", camera = "" } = useParams();
   const [params] = useSearchParams();
-  const date = params.get("date") ?? "";
+  // The app's own links always name the night. A URL without one (an old
+  // /night_report bookmark, which meant "the latest report") gets the
+  // camera's newest date, as the shell's date chip does, so the page and
+  // the header above it speak of the same night.
+  const urlDate = params.get("date");
+  const { data: calendar, isPending: calendarPending } = useQuery({
+    queryKey: queryKeys.calendar(location, camera),
+    queryFn: () => api.calendar(location, camera),
+    staleTime: STALE.calendar,
+    enabled: urlDate === null,
+  });
+  const date = urlDate ?? calendar?.dates?.[0] ?? "";
 
   usePageTitle("Nightly Summary", camera, date);
 
@@ -247,7 +266,9 @@ export function NightReport() {
     }
   }, [tabs, selected]);
 
-  if (isPending && date) return <p className="skeleton">Loading…</p>;
+  // Loading the report, or still finding out which night is the newest.
+  if (date ? isPending : urlDate === null && calendarPending)
+    return <p className="skeleton">Loading…</p>;
   if (!data?.exists) return <p>No summary for this date.</p>;
   // The report's objects are in the bucket but none gave a section: the
   // server skips a text object it can't fetch or parse, and there may be no

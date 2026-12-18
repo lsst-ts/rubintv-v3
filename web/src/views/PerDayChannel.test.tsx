@@ -14,6 +14,7 @@ function stub({
   nights = ["2026-04-10"],
   ref = { seq: 12, ext: "png" } as { seq: number; ext?: string } | null,
   extensions = {} as Record<string, unknown>,
+  channels = {} as Record<string, number[]>,
 } = {}) {
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
@@ -30,7 +31,7 @@ function stub({
       body = {
         per_day: ref ? { night_plot: ref } : {},
         metadata: {},
-        channels: {},
+        channels,
         extensions,
       };
     }
@@ -110,4 +111,16 @@ test("live, the badge and the tab's title follow the tab's connection", async ()
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("embedded without the shell, its links keep the page bare", async () => {
+  stub({ channels: { monitor: [3, 8] } });
+  renderAt("/local/auxtel/night_plot?date=2026-04-10&headerless=true");
+  const table = await screen.findByRole("link", { name: /Exposures #3/ });
+  expect(table.getAttribute("href")).toBe(
+    "/local/auxtel?date=2026-04-10&headerless=true",
+  );
+  expect(
+    screen.getByRole("link", { name: "Jump to current" }).getAttribute("href"),
+  ).toBe("/local/auxtel/night_plot/current?headerless=true");
 });

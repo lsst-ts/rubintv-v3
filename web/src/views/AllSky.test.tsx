@@ -3,7 +3,11 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { createQueryClient } from "../lib/queryClient";
 import { DISCONNECT_GRACE_MS, LiveProvider } from "../lib/LiveContext";
-import { loseLiveConnection, openLiveSockets } from "../test-setup";
+import {
+  loseLiveConnection,
+  openLiveSockets,
+  reconnectLive,
+} from "../test-setup";
 import { AllSky } from "./AllSky";
 
 // The All Sky panel on its own: which file each tile asks for (per-seq
@@ -155,6 +159,60 @@ test("a live night with nothing in any channel says so", async () => {
   expect(
     await screen.findByText("No imagery yet for 2026-04-10."),
   ).toBeDefined();
+});
+
+describe("a past night whose final movie was never written", () => {
+  const movie = () => document.querySelector("video");
+
+  test("says there is no movie, where the player would stay empty", async () => {
+    stub({ stills: [1], movies: [1] });
+    renderAt("/local/allsky?date=2026-04-09");
+    await waitFor(() =>
+      expect(movie()?.getAttribute("src")).toContain(
+        "/movies/2026-04-09/final/movie.mp4",
+      ),
+    );
+    expect(screen.queryByText(/No movie for/)).toBeNull();
+
+    // The proxy has no such object: the load fails.
+    fireEvent.error(movie()!);
+    expect(screen.getByText("No movie for 2026-04-09.")).toBeDefined();
+    expect(movie()).toBeNull();
+    // Nor a link to download what isn't there.
+    expect(screen.queryByRole("link", { name: /Download movie/ })).toBeNull();
+  });
+
+  test("asks again once the tab's connection is back", async () => {
+    // The load may have failed for the connection, not for want of a movie.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      stub({ stills: [1], movies: [1] });
+      renderAt("/local/allsky?date=2026-04-09");
+      act(() => openLiveSockets());
+      await waitFor(() => expect(movie()).not.toBeNull());
+      fireEvent.error(movie()!);
+      expect(screen.getByText("No movie for 2026-04-09.")).toBeDefined();
+
+      reconnectLive();
+      expect(screen.queryByText(/No movie for/)).toBeNull();
+      expect(movie()?.getAttribute("src")).toContain(
+        "/movies/2026-04-09/final/movie.mp4",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("the night in progress keeps its player through a failed load", async () => {
+    // Its movie is in the index, so it exists: a failure there is the
+    // transfer's, which the player retries by itself.
+    stub({ stills: [1], movies: [2] });
+    renderAt("/local/allsky?date=2026-04-10");
+    await waitFor(() => expect(movie()).not.toBeNull());
+    fireEvent.error(movie()!);
+    expect(screen.queryByText(/No movie for/)).toBeNull();
+    expect(movie()).not.toBeNull();
+  });
 });
 
 test("picking a night keeps the URL's other parameters", async () => {

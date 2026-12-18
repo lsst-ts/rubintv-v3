@@ -120,3 +120,21 @@ export function processingBanner(
   if (!PROCESSING_BANNER_CAMERAS.has(camera)) return null;
   return SITE_TO_PROCESSING_BANNER[location] ?? null;
 }
+
+// Where a "home" link leads. A site with one location has no launcher to
+// show: Home sends the visitor straight on to that location's page (see
+// views/Home), so the link names that page itself rather than go by way of
+// the redirect. Until the locations are known it is the launcher's path,
+// which gets there in the end either way.
+export function homePath(locations: readonly { name: string }[]): string {
+  return locations.length === 1 ? `/${locations[0].name}` : "/";
+}
+
+// An embedded view (?headerless=true, read by Layout) is drawn bare, without
+// the app shell. A link or key press inside one must keep the parameter, or
+// the page it leads to brings the whole shell into the embedding frame.
+// `to` is an in-app path, with or without a query string.
+export function keepHeaderless(to: string, params: URLSearchParams): string {
+  if (params.get("headerless") !== "true") return to;
+  return `${to}${to.includes("?") ? "&" : "?"}headerless=true`;
+}

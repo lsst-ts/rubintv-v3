@@ -204,9 +204,11 @@ export function Location() {
           <div className="cam-group-h">Apps</div>
           <div className="cam-grid">
             <Link className="cam-card cam-card--plain" to="/detectors">
+              {/* No status label: this page doesn't know the state of the
+                  cluster's Redis, and the card is only the way to the page
+                  that does. */}
               <div className="cam-card-body">
                 <span className="cam-card-name">Cluster status</span>
-                <span className="cam-card-status on">live</span>
               </div>
             </Link>
           </div>

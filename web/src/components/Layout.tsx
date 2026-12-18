@@ -18,11 +18,12 @@ import { DatePicker } from "./DatePicker";
 import { KeyboardHelp } from "./KeyboardHelp";
 import { STALE } from "../lib/queryClient";
 import { api } from "../lib/api";
-import { instanceEnv, processingBanner } from "../lib/links";
+import { homePath, instanceEnv, processingBanner } from "../lib/links";
 import { useShellNav, tabsForCamera } from "../lib/useShellNav";
 import { useRouteValid } from "../lib/useRouteValid";
 import { useLive } from "../lib/LiveContext";
 import { setCameraTabPref } from "../lib/cameraTabPref";
+import { followTheme } from "../lib/useTheme";
 import {
   ariaKeys,
   keyHint,
@@ -57,6 +58,10 @@ export function Layout() {
   const nav = useShellNav();
   const site = useSite();
   const { disconnected } = useLive();
+  // The shell is on every page for as long as the app is open, so it is what
+  // keeps the page on the chosen theme (see lib/useTheme): the picker itself
+  // exists only while the menu is open.
+  useEffect(followTheme, []);
   // The topbar's height, published as --topbar-h on the main column. The
   // camera table hides the topbar while it's scrolled down (see .topbar in
   // index.css): the CSS slides it out by exactly this much, and the table
@@ -161,12 +166,24 @@ export function Layout() {
   // tab: the next camera the user opens then lands on its Table too, matching
   // where this date actually applies.
   //
-  // The exception is a per-day channel page (e.g. Tonight's Movie): there the
-  // picker offers the channel's own nights, so a pick opens that night's
-  // artifact in place (a fixed ?date=, dropping out of live mode).
-  const applyDate = (d: string) => {
+  // The exceptions are the pages whose own content is per night. On a per-day
+  // channel page (e.g. Tonight's Movie) the picker offers the channel's own
+  // nights, so a pick opens that night's artifact in place (a fixed ?date=,
+  // dropping out of live mode). On the Nightly Summary a pick opens that
+  // night's summary.
+  //
+  // A pick that leaves for another URL adds a history entry, so Back returns
+  // to the night before it. `replace` is for a held [ or ] key, whose repeats
+  // would otherwise leave an entry for every night passed on the way.
+  const applyDate = (d: string, replace = false) => {
     if (nav.perDayChannel) {
-      navigate(`/${location}/${camera}/${nav.perDayChannel}?date=${d}`);
+      navigate(`/${location}/${camera}/${nav.perDayChannel}?date=${d}`, {
+        replace,
+      });
+      return;
+    }
+    if (nav.activeTab === "nightly-summary") {
+      navigate(`/${location}/${camera}/nightly-summary?date=${d}`, { replace });
       return;
     }
     setCameraTabPref("table");
@@ -182,7 +199,9 @@ export function Layout() {
         { replace: true },
       );
     } else {
-      navigate(`/${location}/${camera}` + (newest ? "" : `?date=${d}`));
+      navigate(`/${location}/${camera}` + (newest ? "" : `?date=${d}`), {
+        replace,
+      });
     }
   };
 
@@ -203,7 +222,7 @@ export function Layout() {
           : undefined;
       if (to === undefined) return;
       e.preventDefault();
-      if (to) applyDate(to);
+      if (to) applyDate(to, e.repeat);
     };
   });
   useEffect(() => {
@@ -300,11 +319,12 @@ export function Layout() {
               scan/S3 status + the NavMenu drawer on the right. */}
           <div className="topbar-strip">
             <nav className="crumb breadcrumbs" aria-label="Breadcrumb">
-              {/* "home" is never the current page here — Home has its own
-                  full-bleed chrome and isn't wrapped in this topbar — so it's
-                  always a link back to the launcher, on every inner page
-                  (locations, cameras, and the system pages). */}
-              <Link to="/">home</Link>
+              {/* Home has its own full-bleed chrome and isn't wrapped in this
+                  topbar, so "home" is a link back to the launcher on every
+                  inner page (locations, cameras, and the system pages). On a
+                  site with one location, which has no launcher, it leads to
+                  that location's page (see homePath). */}
+              <Link to={homePath(nav.locations)}>home</Link>
               {location && !notFound && (
                 <>
                   <span className="sep" aria-hidden="true">
@@ -466,15 +486,21 @@ export function Layout() {
                     const base =
                       `/${location}/${camera}` +
                       (tab.suffix ? `/${tab.suffix}` : "");
-                    // Carry the date in view into every tab link so switching
+                    // Carry the date in view into the tab links so switching
                     // views keeps the day in view — the fix for returning to the
                     // Table and seeing the newest day instead of the one you
                     // left. Not the newest date, though (nav.linkDate): written
                     // into the link it would stop the Table following the next
-                    // night. The Nightly Summary is the exception: it reads its
-                    // night from ?date= alone.
+                    // night. The Nightly Summary always names its night. The
+                    // Channels grid never takes one: it draws the newest night
+                    // whatever the date in view, and a date on its link would
+                    // only promise otherwise.
                     const linkDate =
-                      tab.id === "nightly-summary" ? nav.date : nav.linkDate;
+                      tab.id === "nightly-summary"
+                        ? nav.date
+                        : tab.id === "channels"
+                          ? null
+                          : nav.linkDate;
                     const to = linkDate ? `${base}?date=${linkDate}` : base;
                     const active = nav.activeTab === tab.id;
                     return (

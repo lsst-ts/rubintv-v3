@@ -235,6 +235,10 @@ test("a location with cluster status offers it under Apps", async () => {
   const card = await screen.findByRole("link", { name: /Cluster status/ });
   expect(card.getAttribute("href")).toBe("/detectors");
   expect(screen.getByText("Apps")).toBeDefined();
+  // The card is a way to the page, with no claim of its own that the cluster
+  // is live: this page has no word of Redis either way.
+  expect(card.textContent).toBe("Cluster status");
+  expect(card.querySelector(".cam-card-status")).toBeNull();
 });
 
 // A fetch that answers `suffix` URLs with `body` (or, with `ok` false, a 403:

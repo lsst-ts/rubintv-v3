@@ -449,15 +449,35 @@ test("a link that names the newest night doesn't pass the date on to the tabs", 
   );
 });
 
-test("the tabs keep an earlier night in view", async () => {
+test("the Table's tab keeps an earlier night in view; Channels takes no date", async () => {
   stubFollowingCamera(() => ["2026-04-10", "2026-04-08"]);
   renderRouterAt("/local/lsstcam?date=2026-04-08");
+  // The Channels grid draws the newest night whatever the date in view.
   const channels = await screen.findByRole("link", { name: /^Channels/ });
-  expect(channels.getAttribute("href")).toBe(
-    "/local/lsstcam/channels?date=2026-04-08",
-  );
+  expect(channels.getAttribute("href")).toBe("/local/lsstcam/channels");
   expect(screen.getByRole("link", { name: "Table" }).getAttribute("href")).toBe(
     "/local/lsstcam?date=2026-04-08",
+  );
+});
+
+test("on Channels the header's date is the night the grid draws", async () => {
+  stubFollowingCamera(() => ["2026-04-10", "2026-04-08"]);
+  // An old link to the grid may still name a date, which the grid ignores.
+  const router = renderRouterAt("/local/lsstcam/channels?date=2026-04-08");
+  await screen.findByRole("button", { name: "2026-04-10" });
+  expect(screen.queryByRole("button", { name: "2026-04-08" })).toBeNull();
+  await screen.findByText(/Latest data is from/);
+  // The newest night, so the Table's tab names no date either.
+  expect(screen.getByRole("link", { name: "Table" }).getAttribute("href")).toBe(
+    "/local/lsstcam",
+  );
+  // There is nothing newer to step to, and a step back is to that night's
+  // Table.
+  const next = screen.getByRole("button", { name: /Next day with data/ });
+  expect((next as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /Previous day with data/ }));
+  await waitFor(() =>
+    expect(urlOf(router)).toBe("/local/lsstcam?date=2026-04-08"),
   );
 });
 
@@ -479,9 +499,9 @@ test("stepping forward onto the newest night goes back to following", async () =
   await screen.findByRole("button", { name: "2026-04-11" });
 });
 
-test("picking the newest night from Channels opens the Table following it", async () => {
+test("picking the newest night from a channel's page opens the Table following it", async () => {
   stubFollowingCamera(() => ["2026-04-10", "2026-04-08"]);
-  const router = renderRouterAt("/local/lsstcam/channels?date=2026-04-08");
+  const router = renderRouterAt("/local/lsstcam/monitor?seq=1&date=2026-04-08");
   const next = await screen.findByRole("button", { name: /Next day with data/ });
   await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(next);
@@ -586,6 +606,146 @@ test("the tab appears when the night's first summary lands", async () => {
         .getAllByRole("link", { name: "Nightly Summary" })
         .some((l) => l.classList.contains("tab")),
     ).toBe(true),
+  );
+});
+
+// AuxTel with three nights, a Nightly Summary on each, and a per-day movie
+// channel with a movie on each.
+function stubNightlyCamera() {
+  const dates = ["2026-04-10", "2026-04-08", "2026-04-05"];
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    const url = String(input);
+    let body: unknown = {};
+    if (url.endsWith("/api/locations")) {
+      body = [
+        { name: "local", title: "Local" },
+        { name: "other", title: "Other" },
+      ];
+    } else if (/\/cameras\/auxtel\/calendar$/.test(url)) {
+      body = { dates, per_day_dates: { movies: dates } };
+    } else if (/\/cameras\/auxtel$/.test(url)) {
+      body = {
+        name: "auxtel",
+        title: "AuxTel",
+        channels: [{ name: "movies", title: "Movie", per_day: true }],
+        metadata_columns: {},
+        night_report_prefix: "auxtel_night_reports",
+      };
+    } else if (/\/dates\//.test(url)) {
+      body = {
+        per_day: { movies: { seq: "final", ext: "mp4" } },
+        metadata: {},
+        channels: {},
+        extensions: {},
+        has_night_report: true,
+      };
+    } else if (/\/nightly-summary\//.test(url)) {
+      body = { exists: false };
+    }
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+  }) as unknown as typeof fetch;
+}
+
+test("a date picked on the Nightly Summary opens that night's summary", async () => {
+  stubNightlyCamera();
+  localStorage.removeItem("rubintv.cameraTab");
+  const router = renderRouterAt("/local/auxtel/nightly-summary?date=2026-04-08");
+  const older = await screen.findByRole("button", {
+    name: /Previous day with data/,
+  });
+  await waitFor(() => expect((older as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(older);
+  await waitFor(() =>
+    expect(urlOf(router)).toBe("/local/auxtel/nightly-summary?date=2026-04-05"),
+  );
+  // The newest night is named too: this page is about one night, and
+  // doesn't move on to the next as a Table with no date does.
+  fireEvent.keyDown(document.body, { key: "]" });
+  fireEvent.keyDown(document.body, { key: "]" });
+  await waitFor(() =>
+    expect(urlOf(router)).toBe("/local/auxtel/nightly-summary?date=2026-04-10"),
+  );
+  // Not a choice of the Table over Channels for the next camera opened.
+  expect(localStorage.getItem("rubintv.cameraTab")).toBeNull();
+});
+
+test("a held ] steps on without leaving a history entry for each night passed", async () => {
+  stubNightlyCamera();
+  const router = createMemoryRouter(routes, {
+    initialEntries: ["/local/auxtel", "/local/auxtel/movies?date=2026-04-05"],
+    initialIndex: 1,
+  });
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <LiveProvider>
+        <RouterProvider router={router} />
+      </LiveProvider>
+    </QueryClientProvider>,
+  );
+  const next = await screen.findByRole("button", {
+    name: /Next night with a movie/,
+  });
+  await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false));
+
+  // The press itself is a step to go Back from; its repeats are not.
+  fireEvent.keyDown(document.body, { key: "]" });
+  await waitFor(() =>
+    expect(urlOf(router)).toBe("/local/auxtel/movies?date=2026-04-08"),
+  );
+  fireEvent.keyDown(document.body, { key: "]", repeat: true });
+  await waitFor(() =>
+    expect(urlOf(router)).toBe("/local/auxtel/movies?date=2026-04-10"),
+  );
+  await act(() => router.navigate(-1));
+  expect(urlOf(router)).toBe("/local/auxtel/movies?date=2026-04-05");
+});
+
+test("with the menu closed the page still follows the OS between light and dark", async () => {
+  // The theme picker is in the menu, which is closed: the shell is what keeps
+  // a page left on "System" in step with the OS.
+  localStorage.removeItem("rubintv-theme");
+  const real = window.matchMedia;
+  const listeners = new Set<() => void>();
+  const os = { matches: false };
+  window.matchMedia = ((query: string) => ({
+    get matches() {
+      return query.includes("prefers-color-scheme") && os.matches;
+    },
+    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+  })) as unknown as typeof window.matchMedia;
+  const theme = () => document.documentElement.getAttribute("data-theme");
+  try {
+    const { unmount } = renderAt("/usdf/auxtel");
+    await screen.findByRole("link", { name: "usdf" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(theme()).toBe("light");
+
+    os.matches = true;
+    act(() => listeners.forEach((fn) => fn()));
+    expect(theme()).toBe("dark");
+
+    unmount();
+    expect(listeners.size).toBe(0);
+  } finally {
+    window.matchMedia = real;
+  }
+});
+
+test("on a site with one location the home crumb leads to that location", async () => {
+  // Home there only sends the visitor on to the location (see views/Home).
+  stubFollowingCamera(() => ["2026-04-10"]);
+  renderRouterAt("/local/lsstcam");
+  const home = await screen.findByRole("link", { name: "home" });
+  await waitFor(() => expect(home.getAttribute("href")).toBe("/local"));
+});
+
+test("with several locations the home crumb leads to the launcher", async () => {
+  stubNightlyCamera();
+  renderRouterAt("/local/auxtel");
+  await screen.findByRole("button", { name: "2026-04-10" });
+  expect(screen.getByRole("link", { name: "home" }).getAttribute("href")).toBe(
+    "/",
   );
 });
 

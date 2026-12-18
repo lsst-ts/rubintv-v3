@@ -37,6 +37,9 @@ const REPORT = {
         { text: "Vbscript", url: "vbscript:msgbox(1)" },
         { text: "Elsewhere", url: "//elsewhere.example/x" },
         { text: "Bare", url: "elsewhere.example/x" },
+        { text: "Backslash", url: "/\\elsewhere.example/x" },
+        { text: "Tabbed", url: "/\t/elsewhere.example/x" },
+        { text: "Broken", url: "/\\not a host/x" },
       ],
     },
     { type: "keyvalues", title: "Night log", content: { seeing: "0.7" } },
@@ -44,18 +47,35 @@ const REPORT = {
   plots: [{ key: "k1", group: "Seeing", filename: "fwhm.png", version: "a1" }],
 };
 
+// The camera's nights, newest first, and the nights whose report was asked
+// for.
+let nights = ["2026-04-10", "2026-04-09"];
+let asked: string[] = [];
 function stub() {
+  nights = ["2026-04-10", "2026-04-09"];
+  asked = [];
   globalThis.fetch = ((input: RequestInfo | URL) => {
-    const body = /\/nightly-summary\//.test(String(input)) ? REPORT : {};
+    const url = String(input);
+    let body: unknown = {};
+    const report = /\/nightly-summary\/([0-9-]+)$/.exec(url);
+    if (report) {
+      asked.push(report[1]);
+      body = REPORT;
+    } else if (/\/calendar$/.test(url)) {
+      body = { dates: nights };
+    }
     return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
   }) as unknown as typeof fetch;
 }
 
-function renderReport(qc = createQueryClient()) {
+function renderReport(
+  qc = createQueryClient(),
+  path = "/local/auxtel/nightly-summary?date=2026-04-10",
+) {
   render(
     <QueryClientProvider client={qc}>
       <LiveProvider>
-        <MemoryRouter initialEntries={["/local/auxtel/nightly-summary?date=2026-04-10"]}>
+        <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="/:location/:camera/nightly-summary" element={<NightReport />} />
           </Routes>
@@ -100,7 +120,8 @@ test("links open in a new tab, and a script URL is rendered inert", async () => 
   // Operator-authored text: a javascript: URL must not become a live href.
   // What passes is http(s) and paths on this site, so the other ways of
   // running script, and a link that only looks local, are turned away with
-  // it without having to be named.
+  // it without having to be named. A browser reads "/\host" and "/<TAB>/host"
+  // as "//host", another site, so those only look local too.
   for (const text of [
     "Sneaky",
     "Capitals",
@@ -109,6 +130,9 @@ test("links open in a new tab, and a script URL is rendered inert", async () => 
     "Vbscript",
     "Elsewhere",
     "Bare",
+    "Backslash",
+    "Tabbed",
+    "Broken",
   ]) {
     expect(link(text).hasAttribute("href"), text).toBe(false);
     expect(link(text).getAttribute("aria-disabled"), text).toBe("true");
@@ -194,6 +218,29 @@ test("a report that disappears on refresh says there's none", async () => {
     });
   });
   expect(await screen.findByText("No summary for this date.")).toBeDefined();
+});
+
+test("a URL that names no night opens the newest night's summary", async () => {
+  // What an old /night_report bookmark meant, and where it now lands.
+  renderReport(undefined, "/local/auxtel/nightly-summary");
+  // Not "No summary" while it finds out which night is the newest.
+  expect(screen.getByText("Loading…")).toBeDefined();
+  await screen.findByRole("tab", { name: /Links/ });
+  expect(asked).toEqual(["2026-04-10"]);
+  expect(screen.getByText("2026-04-10")).toBeDefined();
+});
+
+test("a URL that names a night is not asked which is the newest", async () => {
+  renderReport(undefined, "/local/auxtel/nightly-summary?date=2026-04-09");
+  await screen.findByRole("tab", { name: /Links/ });
+  expect(asked).toEqual(["2026-04-09"]);
+});
+
+test("with no night named and no nights at all there is no summary", async () => {
+  nights = [];
+  renderReport(undefined, "/local/auxtel/nightly-summary");
+  expect(await screen.findByText("No summary for this date.")).toBeDefined();
+  expect(asked).toEqual([]);
 });
 
 // Night-report objects are indexed, but none of them yields a section: the

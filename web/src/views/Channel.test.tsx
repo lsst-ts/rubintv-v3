@@ -39,9 +39,13 @@ let monitorSeqs = [9, 5, 7];
 // Monitor seqs whose file is a movie, not an image.
 let movieSeqs: number[] = [];
 // The camera's nights, newest first. The night after the usual one, when a
-// test adds it, has a single monitor frame: seq 1.
+// test adds it, has a single monitor frame: seq 1, unless the test says
+// what it has.
 let nights = ["2026-04-10"];
 const NEXT_NIGHT = "2026-04-11";
+let nextNightSeqs = [1];
+// Each channel's latest night, as the calendar reports it once a test sets it.
+let channelLatest: Record<string, string> | undefined;
 function stub() {
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
@@ -49,7 +53,7 @@ function stub() {
     if (url.endsWith("/api/locations")) {
       body = [{ name: "local", title: "Local" }];
     } else if (/\/cameras\/auxtel\/calendar$/.test(url)) {
-      body = { dates: nights };
+      body = { dates: nights, channel_latest: channelLatest };
     } else if (/\/cameras\/auxtel$/.test(url)) {
       body = {
         name: "auxtel",
@@ -64,7 +68,9 @@ function stub() {
         per_day: {},
         metadata: {},
         channels: {
-          monitor: url.includes(`/dates/${NEXT_NIGHT}`) ? [1] : [...monitorSeqs],
+          monitor: url.includes(`/dates/${NEXT_NIGHT}`)
+            ? [...nextNightSeqs]
+            : [...monitorSeqs],
           imexam: [7],
           spec: [7],
           movie: [3, 4],
@@ -88,6 +94,8 @@ beforeEach(() => {
   monitorSeqs = [9, 5, 7];
   movieSeqs = [];
   nights = ["2026-04-10"];
+  nextNightSeqs = [1];
+  channelLatest = undefined;
   stub();
   localStorage.removeItem("rubintv.channel.metaCollapsed");
 });
@@ -175,6 +183,25 @@ test("the arrows stand down under a modal, and with ⌘ held", async () => {
   expect(press("ArrowRight")).toBe(true);
   modal.remove();
   expect(where(router)).toBe("/local/auxtel/monitor?seq=7&date=2026-04-10");
+});
+
+test("the arrows stand down while the date picker is open", async () => {
+  const router = renderAt("/local/auxtel/monitor?seq=7&date=2026-04-10");
+  await screen.findByRole("link", { name: "Next (9)" });
+  // The header's date picker: a pop-up, not a modal, over the same page.
+  fireEvent.click(await screen.findByRole("button", { name: "2026-04-10" }));
+  await screen.findByRole("dialog", { name: /Choose date/ });
+  expect(press("ArrowRight")).toBe(true);
+  expect(press("ArrowLeft", true)).toBe(true);
+  expect(where(router)).toBe("/local/auxtel/monitor?seq=7&date=2026-04-10");
+
+  // Closed, they step again.
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(press("ArrowRight")).toBe(false);
+  await waitFor(() =>
+    expect(where(router)).toBe("/local/auxtel/monitor?seq=9&date=2026-04-10"),
+  );
 });
 
 test("Shift+arrows step through the channels that share this exposure", async () => {
@@ -270,6 +297,140 @@ test("live mode stops calling itself LIVE while the tab is disconnected", async 
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("live mode at the start of an observing day", () => {
+  // A day is the camera's newest from its first object of any kind, hours
+  // before a given channel's first frame on it.
+  const shown = () => document.querySelector(".seq-current")?.textContent;
+  const tell = (type: string, date: string) =>
+    act(() =>
+      pushLiveMessage({ type, location: "local", camera: "auxtel", date }),
+    );
+
+  test("the channel's latest frame is shown until its first of the new day lands", async () => {
+    nights = [NEXT_NIGHT, "2026-04-10"];
+    nextNightSeqs = [];
+    channelLatest = { monitor: "2026-04-10" };
+    renderAt("/local/auxtel/monitor/current");
+    const img = await screen.findByRole("img", { name: "monitor 9" });
+    expect(img.getAttribute("src")).toContain("/2026-04-10/000009/image.png");
+    expect(shown()).toBe("9");
+    expect(
+      screen.getByRole("link", { name: "Previous (7)" }).getAttribute("href"),
+    ).toBe("/local/auxtel/monitor?seq=7&date=2026-04-10");
+    // The header's date is the new day, so the view says whose frame this is
+    // where it would say LIVE, and in the tab's title.
+    expect(screen.queryByText("LIVE")).toBeNull();
+    const tag = screen.getByText("latest · 2026-04-10");
+    expect(tag.getAttribute("title")).toMatch(
+      /^No monitor frame yet on 2026-04-11\./,
+    );
+    await waitFor(() => expect(document.title).toContain("· 2026-04-10 ·"));
+
+    // Its first frame lands. Only the day's payload is fetched again for
+    // that: the calendar still gives the day before as the channel's latest.
+    nextNightSeqs = [1];
+    tell("channelData", NEXT_NIGHT);
+    const first = await screen.findByRole("img", { name: "monitor 1" });
+    expect(first.getAttribute("src")).toContain(
+      `/${NEXT_NIGHT}/000001/image.png`,
+    );
+    expect(shown()).toBe("1");
+    expect(screen.getByText("LIVE")).toBeDefined();
+    expect(screen.queryByText(/^latest ·/)).toBeNull();
+    expect(
+      client.getQueryData<{ channel_latest: Record<string, string> }>(
+        queryKeys.calendar("local", "auxtel"),
+      )?.channel_latest.monitor,
+    ).toBe("2026-04-10");
+  });
+
+  test("a new day's first object leaves the frame in view where it is", async () => {
+    channelLatest = { monitor: "2026-04-10" };
+    renderAt("/local/auxtel/monitor/current");
+    const img = await screen.findByRole("img", { name: "monitor 9" });
+    expect(screen.getByText("LIVE")).toBeDefined();
+
+    // Another channel's frame, or the day's metadata, makes the new day.
+    nights = [NEXT_NIGHT, "2026-04-10"];
+    nextNightSeqs = [];
+    tell("calendarUpdate", NEXT_NIGHT);
+    await screen.findByText("latest · 2026-04-10");
+    expect(shown()).toBe("9");
+    expect(screen.getByRole("img", { name: "monitor 9" })).toBe(img);
+  });
+
+  test("a channel that has never had a frame still opens on the newest day", async () => {
+    channelLatest = {};
+    monitorSeqs = [];
+    renderAt("/local/auxtel/monitor/current");
+    await screen.findByText("LIVE");
+    await waitFor(() => expect(shown()).toBe("0"));
+    expect(screen.queryByText(/^latest ·/)).toBeNull();
+  });
+});
+
+describe("embedded without the shell (?headerless=true)", () => {
+  test("arrow keys, the channel strip and Jump to current keep the page bare", async () => {
+    const router = renderAt(
+      "/local/auxtel/monitor?seq=7&date=2026-04-10&headerless=true",
+    );
+    const next = await screen.findByRole("link", { name: "Next (9)" });
+    expect(next.getAttribute("href")).toBe(
+      "/local/auxtel/monitor?seq=9&date=2026-04-10&headerless=true",
+    );
+    expect(
+      (await screen.findByRole("link", { name: "ImExam" })).getAttribute("href"),
+    ).toBe("/local/auxtel/imexam?seq=7&date=2026-04-10&headerless=true");
+    expect(
+      screen.getByRole("link", { name: "Jump to current" }).getAttribute("href"),
+    ).toBe("/local/auxtel/monitor/current?headerless=true");
+
+    press("ArrowRight", true);
+    await waitFor(() =>
+      expect(where(router)).toBe(
+        "/local/auxtel/imexam?seq=7&date=2026-04-10&headerless=true",
+      ),
+    );
+    await act(() =>
+      router.navigate(
+        "/local/auxtel/monitor?seq=7&date=2026-04-10&headerless=true",
+      ),
+    );
+    await screen.findByRole("link", { name: "Next (9)" });
+    press("ArrowRight");
+    await waitFor(() =>
+      expect(where(router)).toBe(
+        "/local/auxtel/monitor?seq=9&date=2026-04-10&headerless=true",
+      ),
+    );
+    // Still no shell around the view.
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+  });
+
+  test("a live embed dates frames from an earlier day, where it would say LIVE", async () => {
+    // By the clock the 10th of April is long past: the camera has been idle.
+    renderAt("/local/auxtel/monitor/current?headerless=true");
+    await screen.findByRole("img", { name: "monitor 9" });
+    expect(screen.queryByText("LIVE")).toBeNull();
+    const tag = screen.getByText("latest · 2026-04-10");
+    expect(tag.getAttribute("title")).toMatch(/^The newest night with data\./);
+  });
+
+  test("a live embed on the night in progress says LIVE", async () => {
+    // 20:00 UTC on the 10th, which makes it the live day. Only Date is faked.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-04-10T20:00:00Z"));
+      renderAt("/local/auxtel/monitor/current?headerless=true");
+      await screen.findByRole("img", { name: "monitor 9" });
+      expect(screen.getByText("LIVE")).toBeDefined();
+      expect(screen.queryByText(/^latest ·/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("live mode's hold on the frame in view", () => {

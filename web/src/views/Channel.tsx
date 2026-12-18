@@ -10,6 +10,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { debugLog } from "../lib/debug";
+import { keepHeaderless } from "../lib/links";
+import { useLiveDay } from "../lib/liveDay";
 import { queryKeys } from "../lib/liveQuery";
 import { STALE, staleTimeForDate } from "../lib/queryClient";
 import { useLiveTopic, useReconnects } from "../lib/LiveContext";
@@ -17,7 +19,13 @@ import { useMetadata } from "../lib/useMetadata";
 import { usePageTitle } from "../lib/usePageTitle";
 import { cellFlagClass, formatCell } from "../lib/metaCells";
 import { usePersistentToggle } from "../lib/usePersistentToggle";
-import { ariaKeys, keyHint, pageKeysPaused, pressed } from "../lib/shortcuts";
+import {
+  ariaKeys,
+  dialogOpen,
+  keyHint,
+  pageKeysPaused,
+  pressed,
+} from "../lib/shortcuts";
 import {
   ViewerIcon,
   JumpToCurrentIcon,
@@ -62,11 +70,12 @@ export function Channel({ live = false }: { live?: boolean }) {
 // Two modes:
 //   * Fixed (default route, ?seq=&date=): shows exactly that exposure.
 //   * Live ("/current" route): follows the latest exposure. The date resolves
-//     to the newest calendar date and the seq to the highest in that date's
-//     payload, so a channelData live message — which invalidates the payload —
-//     advances the image in place without touching the (stable) URL. Any
-//     prev/next/table navigation links to a concrete ?seq=&date= URL, dropping
-//     out of live mode.
+//     to the newest calendar date (or, until this channel has a frame on it,
+//     to the channel's own latest date) and the seq to the highest in that
+//     date's payload, so a channelData live message — which invalidates the
+//     payload — advances the image in place without touching the (stable)
+//     URL. Any prev/next/table navigation links to a concrete ?seq=&date= URL,
+//     dropping out of live mode.
 function SeqChannel({ live }: { live: boolean }) {
   const { location = "", camera = "", channel = "" } = useParams();
   const [params] = useSearchParams();
@@ -83,17 +92,37 @@ function SeqChannel({ live }: { live: boolean }) {
     staleTime: STALE.config,
   });
 
-  // In live mode the date isn't in the URL — resolve it to the newest date
-  // with data. The fixed route always carries an explicit date.
+  // In live mode the date isn't in the URL — resolve it from the calendar.
+  // The fixed route always carries an explicit date.
   const { data: calendar } = useQuery({
     queryKey: queryKeys.calendar(location, camera),
     queryFn: () => api.calendar(location, camera),
     staleTime: STALE.calendar,
     enabled: live,
   });
-  const date = live
-    ? (calendar?.dates[0] ?? "")
-    : (params.get("date") ?? "");
+  // The camera's newest date is new from its first object of any kind:
+  // another channel's frame, or the day's metadata alone. This channel may
+  // have nothing on it for hours yet, so a live view stays on the channel's
+  // own latest date (calendar.channel_latest) until the newest has a frame
+  // of its own, rather than go blank at the start of each observing day.
+  //
+  // What says that frame has landed is the newest date's payload. The server
+  // sends channelData for every new frame, which refetches the payload this
+  // view holds; the calendar is not refetched for a frame on a date it
+  // already lists, so its channel_latest alone would never move the view on.
+  const newestDate = live ? (calendar?.dates[0] ?? "") : "";
+  const { data: newestPayload } = useQuery({
+    queryKey: queryKeys.datePayload(location, camera, newestDate),
+    queryFn: () => api.datePayload(location, camera, newestDate),
+    enabled: newestDate !== "",
+    staleTime: newestDate ? staleTimeForDate(new Date(newestDate)) : 0,
+  });
+  const onNewestDate = (newestPayload?.channels[channel] ?? []).some(
+    (n) => typeof n === "number",
+  );
+  const lastDate = calendar?.channel_latest?.[channel];
+  const liveDate = onNewestDate || !lastDate ? newestDate : lastDate;
+  const date = live ? liveDate : (params.get("date") ?? "");
 
   // Live updates for this camera: new frames, and new seqs' metadata rows.
   useLiveTopic({ topic: "camera", location, camera });
@@ -305,10 +334,23 @@ function SeqChannel({ live }: { live: boolean }) {
   }, [catchingUp]);
   const awaitedSeq = lagging && catchingUp ? (loadingSeq ?? targetSeq) : null;
 
+  // A live view's frame isn't always from the day in progress. It is from an
+  // earlier day than the camera's newest while this channel has nothing on
+  // that one (see liveDate), and the shell's date chip, which shows the
+  // newest, would misdescribe it. And in an embed, which has no date chip,
+  // the newest date itself may be days old after an idle spell. In both
+  // cases the view names the frame's date where it would say LIVE.
+  const liveDay = useLiveDay();
+  const headerless = params.get("headerless") === "true";
+  const earlierDay =
+    live &&
+    date !== "" &&
+    (date !== newestDate || (headerless && date !== liveDay));
+
   const liveWord = useLiveWord();
   usePageTitle(
     `${cameraInfo?.title ?? camera} / ${channel}`,
-    live ? liveWord : seq ? `#${seq}` : undefined,
+    live ? (earlierDay ? date : liveWord) : seq ? `#${seq}` : undefined,
   );
   const next = hasNewer && !catchingUp ? seqs[nextIdx] : null;
 
@@ -419,7 +461,10 @@ function SeqChannel({ live }: { live: boolean }) {
   };
 
   const navTo = (s: number) =>
-    `/${location}/${camera}/${channel}?seq=${s}&date=${date}`;
+    keepHeaderless(
+      `/${location}/${camera}/${channel}?seq=${s}&date=${date}`,
+      params,
+    );
 
   const navigate = useNavigate();
 
@@ -479,7 +524,10 @@ function SeqChannel({ live }: { live: boolean }) {
   // stepping through the channels that share this exposure. Null at the ends
   // (no wraparound), mirroring the seq nav's boundary behaviour.
   const chanNavTo = (name: string) =>
-    `/${location}/${camera}/${name}?seq=${seq}&date=${date}`;
+    keepHeaderless(
+      `/${location}/${camera}/${name}?seq=${seq}&date=${date}`,
+      params,
+    );
   const chanIdx = siblingChannels.findIndex((c) => c.name === channel);
   const prevChan =
     chanIdx > 0 ? siblingChannels[chanIdx - 1].name : null;
@@ -493,8 +541,9 @@ function SeqChannel({ live }: { live: boolean }) {
   // on any arrow we actually act on — Shift+Arrow is the browser's
   // extend-selection shortcut, so without this stepping channels would drag a
   // text selection across the page. The keys stand down while a field has
-  // focus or a modal (the shortcuts panel) is up, and the plain arrows while
-  // a movie has focus: there they are the player's own keys, to seek with.
+  // focus, or a modal (the shortcuts panel) or the date picker is up, and
+  // the plain arrows while a movie has focus: there they are the player's
+  // own keys, to seek with.
   //
   // A held key repeats some thirty times a second. Each repeat steps on only
   // once the frame it has reached is drawn, so holding an arrow runs through
@@ -504,7 +553,7 @@ function SeqChannel({ live }: { live: boolean }) {
   // An effect event, so the one listener reads where the arrows lead as of
   // the latest render.
   const onKey = useEffectEvent((e: KeyboardEvent) => {
-    if (pageKeysPaused()) return;
+    if (pageKeysPaused() || dialogOpen()) return;
     const inMovie = document.activeElement instanceof HTMLVideoElement;
     const to =
       pressed(e, "prevChannel") && prevChan !== null
@@ -559,7 +608,22 @@ function SeqChannel({ live }: { live: boolean }) {
         <h3>
           {cameraInfo?.title ?? camera} / {channel}
         </h3>
-        {live && <LiveBadge />}
+        {live &&
+          (earlierDay ? (
+            <span
+              className="tag live-badge"
+              role="status"
+              title={
+                date !== newestDate
+                  ? `No ${channel} frame yet on ${newestDate}. This is the channel's latest, from ${date}.`
+                  : "The newest night with data. Nothing has arrived yet for the current observing night."
+              }
+            >
+              latest · {date}
+            </span>
+          ) : (
+            <LiveBadge />
+          ))}
         {src && !isVideo && (
           <a
             className="chv-iconlink"
@@ -620,7 +684,10 @@ function SeqChannel({ live }: { live: boolean }) {
           {!live && (
             <Link
               className="seq-arrow seq-jump"
-              to={`/${location}/${camera}/${channel}/current`}
+              to={keepHeaderless(
+                `/${location}/${camera}/${channel}/current`,
+                params,
+              )}
               title="Jump to current"
               aria-label="Jump to current"
             >
@@ -657,7 +724,7 @@ function SeqChannel({ live }: { live: boolean }) {
                   key={c.name}
                   className="chv-chan"
                   style={style}
-                  to={`/${location}/${camera}/${c.name}?seq=${seq}&date=${date}`}
+                  to={chanNavTo(c.name)}
                 >
                   {c.title}
                 </Link>
