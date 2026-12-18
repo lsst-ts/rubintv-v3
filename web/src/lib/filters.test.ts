@@ -180,6 +180,63 @@ test("seq_filter round-trips through filters and back, with no percent-encoding"
   }
 });
 
+test("a Seq.No range or list keeps its rows through the URL, however it was typed", () => {
+  const seqs = [99, 100, 150, 200, 201];
+  const kept = (fs: { col: string; op: string; value: string }[]) =>
+    seqs.filter((n) => matchRow(n, {}, fs));
+  const typed: [op: string, value: string, rows: number[]][] = [
+    // The hyphen is also the URL's clause separator, so a range typed with
+    // one used to come back as "between 100" and "= 200": no rows.
+    ["between", "100-200", [100, 150, 200]],
+    ["between", "100 - 200", [100, 150, 200]],
+    ["between", "100, 200", [100, 150, 200]],
+    ["between", "100 – 200", [100, 150, 200]],
+    ["between", " 200-100 ", [100, 150, 200]],
+    ["in", "100, 200", [100, 200]],
+    ["in", "100,150 , 201", [100, 150, 201]],
+    // Two numbers with only a space between are no range to the filter: it
+    // matches nothing as typed, and nothing after the URL either.
+    ["between", "100 200", []],
+  ];
+  for (const [op, value, rows] of typed) {
+    const before = [{ col: SEQ_COL, op, value }];
+    expect(kept(before)).toEqual(rows);
+    const p = new URLSearchParams();
+    p.set("seq_filter", filtersToSeqFilter(before) ?? "");
+    const after = seqFilterToFilters(
+      new URLSearchParams(p.toString()).get("seq_filter"),
+    );
+    expect(after.map((f) => f.op)).toEqual([op]);
+    expect(kept(after)).toEqual(rows);
+  }
+  expect(
+    filtersToSeqFilter([{ col: SEQ_COL, op: "between", value: "100-200" }]),
+  ).toBe("between100_200");
+});
+
+test("inferType: a number in exponent form doesn't turn its column to text", () => {
+  // JavaScript prints anything under 1e-6 as "5e-7" and from 1e21 up as
+  // "1e+21", and the type is read off that text.
+  const m = {
+    "1": { e: 0.12, big: 1e21, text: "1.5E-7", id: "e7", odd: 0.5 },
+    "2": { e: 5e-7, big: 3, text: "-2e+3", id: "12", odd: Infinity },
+    "3": { e: -3.5e-9, big: -1.5e22, text: ".5", id: "7", odd: 2 },
+  } as unknown as Metadata;
+  expect(inferType(m, "e")).toBe("number");
+  expect(inferType(m, "big")).toBe("number");
+  expect(inferType(m, "text")).toBe("number");
+  // Still text: a value that only looks like an exponent, and one that is
+  // not finite.
+  expect(inferType(m, "id")).toBe("string");
+  expect(inferType(m, "odd")).toBe("string");
+  // The comparisons read the same values as numbers.
+  const f = (op: string, value: string) =>
+    Object.keys(m).filter((k) => matchRow(0, m[k], [{ col: "e", op, value }]));
+  expect(f("<", "0.000001")).toEqual(["2", "3"]);
+  expect(f("=", "0.0000005")).toEqual(["2"]);
+  expect(f("between", "-1e-8, 1e-6")).toEqual(["2", "3"]);
+});
+
 test("matchRow: the remaining comparison and text operators", () => {
   const r = { exp: "30", name: "HD 1234" };
   const m = (op: string, value: string, col = "exp") =>

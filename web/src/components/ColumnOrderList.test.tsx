@@ -117,4 +117,42 @@ describe("keyboard drag", () => {
     expect(onReorder).toHaveBeenCalledTimes(1);
     expect(row("Exposure time").className).not.toContain("dragging");
   });
+
+  test("Enter or Space on a nudge button presses it, and doesn't pick the row up", () => {
+    const onReorder = vi.fn();
+    render(<ColumnOrderList columns={COLS} onReorder={onReorder} />);
+    const down = screen.getByLabelText("Move Exposure time down");
+    down.focus();
+    for (const [key, code] of [
+      ["Enter", "Enter"],
+      [" ", "Space"],
+    ]) {
+      // A browser turns the key into the button's click unless the keydown
+      // was cancelled, which is what picking the row up did. fireEvent
+      // returns false for a cancelled event.
+      const allowed = fireEvent.keyDown(down, { key, code });
+      act(() => vi.advanceTimersByTime(16));
+      expect([key, allowed]).toEqual([key, true]);
+      expect(row("Exposure time").className).not.toContain("dragging");
+    }
+    fireEvent.click(down);
+    expect(onReorder).toHaveBeenCalledWith([
+      "Image type",
+      "Exposure time",
+      "Target",
+    ]);
+  });
+
+  test("other keys on a nudge button still reach the page", () => {
+    // Escape closes the picker from a listener on the document.
+    render(<ColumnOrderList columns={COLS} onReorder={() => {}} />);
+    const heard = vi.fn();
+    document.addEventListener("keydown", heard);
+    fireEvent.keyDown(screen.getByLabelText("Move Target up"), {
+      key: "Escape",
+      code: "Escape",
+    });
+    document.removeEventListener("keydown", heard);
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
 });

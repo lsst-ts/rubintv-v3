@@ -251,6 +251,21 @@ test("a fetch overtaken again and again gives up and shows what it has", async (
   expect(qc.getQueryData<MetadataDoc>(metadataKey(...AT))?.etag).toBe('"v4"');
 });
 
+test("a fetch in flight outlives the page that asked for it", async () => {
+  // A date's first fetch is the whole document, and the page a user goes
+  // to next (an image of that date) reads the same one: the download
+  // already on its way is not stopped when the table leaves.
+  const signals: (AbortSignal | null | undefined)[] = [];
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    signals.push(init?.signal);
+    return new Promise(() => {}); // a slow link: no answer yet
+  }) as unknown as typeof fetch;
+  const { unmount } = mount();
+  await waitFor(() => expect(signals).toHaveLength(1));
+  unmount();
+  expect(signals[0]?.aborted ?? false).toBe(false);
+});
+
 test("without a date there is nothing to fetch", () => {
   const asked = serve();
   const wrapper = ({ children }: { children: ReactNode }) => (

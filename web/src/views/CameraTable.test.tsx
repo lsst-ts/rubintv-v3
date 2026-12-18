@@ -264,12 +264,57 @@ test("a past night shows no time-since clock", async () => {
   expect(screen.queryByText(/Since last image/)).toBeNull();
 });
 
+test("the time-since clock counts from the last exposure that has a time", async () => {
+  // Seq 11's image has landed and its metadata row hasn't (or has, without
+  // a "Date begin" yet): the clock keeps counting from seq 10, not going
+  // blank until the row arrives.
+  for (const newest of [{}, { "11": { Exposure: 15, "Date begin": "" } }]) {
+    stub({
+      camera: { time_since_clock: { label: "Since last image" } },
+      metadata: {
+        "10": { Exposure: 30, "Date begin": "2026-04-11T02:59:00" },
+        ...newest,
+      },
+    });
+    const { unmount } = renderTable();
+    await screen.findByText("11", { selector: "td.seq" });
+    expect(await screen.findByText(/Since last image/)).toBeDefined();
+    unmount();
+  }
+});
+
+test("with no exposure's time known there is no time-since clock", async () => {
+  stub({
+    camera: { time_since_clock: { label: "Since last image" } },
+    metadata: { "10": { Exposure: 30 }, "11": { Exposure: 15 } },
+  });
+  renderTable();
+  await screen.findByText("30");
+  expect(screen.getByText("UTC")).toBeDefined();
+  expect(screen.queryByText(/Since last image/)).toBeNull();
+});
+
 test("filters that match nothing say so rather than showing no data", async () => {
   // Seeded from the URL: a Seq.No range with no rows in it.
   renderTable(`/local/auxtel?date=${TODAY}&seq_filter=gte50`);
   expect(
     await screen.findByText("No rows match the active filter."),
   ).toBeDefined();
+});
+
+test("a filter that leaves out the newest exposure marks no row as newest", async () => {
+  const marked = () =>
+    [...document.querySelectorAll("tr.newest td.seq")].map((td) => td.textContent);
+  const { unmount } = renderTable();
+  await screen.findByText("10", { selector: "td.seq" });
+  expect(marked()).toEqual(["11"]);
+  unmount();
+
+  // Seq 11 is still the night's newest: 10 is only the newest on show.
+  renderTable(`/local/auxtel?date=${TODAY}&seq_filter=lte10`);
+  await screen.findByText("10", { selector: "td.seq" });
+  expect(seqOrder()).toEqual(["10"]);
+  expect(marked()).toEqual([]);
 });
 
 test("a locked column is shown ticked and can't be unticked", async () => {
@@ -386,6 +431,90 @@ test("a date the server answers with an error says which", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("leaving the table stops its requests still in flight, but not the metadata", async () => {
+  // The camera, its calendar and the date's rows, none answered yet. The
+  // metadata download is left to finish: the image page a user goes to
+  // next reads the same document (see useMetadata).
+  const asked = new Map<string, AbortSignal | null | undefined>();
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const what = String(input).match(/\/(calendar|dates|metadata)\b/)?.[1];
+    asked.set(what ?? "camera", init?.signal);
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const { unmount } = renderTable();
+  await waitFor(() =>
+    expect([...asked.keys()].sort()).toEqual([
+      "calendar",
+      "camera",
+      "dates",
+      "metadata",
+    ]),
+  );
+  const stopped = () =>
+    Object.fromEntries(
+      [...asked].map(([what, signal]) => [what, signal?.aborted ?? false]),
+    );
+  expect(stopped()).toEqual({
+    calendar: false,
+    camera: false,
+    dates: false,
+    metadata: false,
+  });
+  unmount();
+  expect(stopped()).toEqual({
+    calendar: true,
+    camera: true,
+    dates: true,
+    metadata: false,
+  });
+});
+
+// The camera's own page (no date in the URL) with its calendar request
+// failing as `fail` says; everything else answers.
+function failCalendar(fail: () => Promise<unknown>) {
+  const answers = globalThis.fetch;
+  globalThis.fetch = ((input: RequestInfo | URL) =>
+    String(input).endsWith("/calendar") ? fail() : answers(input)) as typeof fetch;
+  return () => {
+    globalThis.fetch = answers;
+  };
+}
+
+test("a calendar that can't be fetched says so, not that the camera has no data", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const restore = failCalendar(() => Promise.resolve({ ok: false, status: 503 }));
+    renderTable("/local/auxtel");
+    act(() => openLiveSockets());
+    const notice = await screen.findByRole("alert", {}, { timeout: 5000 });
+    expect(notice.textContent).toBe(
+      "Can't load this camera's dates: the server answered with an error (HTTP 503). Reload the page to try again.",
+    );
+    expect(screen.queryByText(/No dates with data/)).toBeNull();
+
+    // With the connection down too, the reason is the server, and the
+    // reconnect asks again.
+    act(() => dropLiveSocket());
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Can't load this camera's dates: the server is unreachable. It will load when the connection is back.",
+    );
+    restore();
+    act(() => vi.advanceTimersByTime(500));
+    act(() => liveSockets().at(-1)!.open());
+    expect(await screen.findByText("10")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a calendar that loads with no dates is still just a camera with no data", async () => {
+  stub({ calendar: [] });
+  renderTable("/local/auxtel");
+  const notice = await screen.findByText("No dates with data for this camera yet.");
+  expect(notice.getAttribute("role")).toBeNull();
 });
 
 test("a date that loads with no rows is still just empty", async () => {

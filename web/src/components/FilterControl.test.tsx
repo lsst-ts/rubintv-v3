@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
-import type { Filter } from "../lib/filters";
+import { SEQ_COL, type Filter } from "../lib/filters";
 import { FilterBar, FilterControl } from "./FilterControl";
 
 // The table's filter popover and chip bar on their own: the searchable,
@@ -14,18 +14,18 @@ const METADATA = {
 };
 const COLUMNS = ["Filter", "Exposure", "Object"];
 
-function Harness({ initial = [] as Filter[], total = 2 }) {
+function Harness({ initial = [] as Filter[], total = 2, columns = COLUMNS }) {
   const [filters, setFilters] = useState<Filter[]>(initial);
   return (
     <>
       <FilterControl
-        columns={COLUMNS}
+        columns={columns}
         metadata={METADATA}
         filters={filters}
         setFilters={setFilters}
       />
       <FilterBar
-        columns={COLUMNS}
+        columns={columns}
         metadata={METADATA}
         filters={filters}
         setFilters={setFilters}
@@ -233,6 +233,78 @@ test("with several filters a 'clear all' removes them together", () => {
   fireEvent.click(screen.getByRole("button", { name: "clear all" }));
   expect(applied()).toEqual([]);
   expect(screen.queryByText(/of 1 row/)).toBeNull();
+});
+
+test("the chip's × and 'clear all' take a tab stop, Enter and Space", () => {
+  render(
+    <Harness
+      initial={[
+        { col: "Filter", op: "=", value: "z_20" },
+        { col: "Exposure", op: ">", value: "10" },
+        { col: "Object", op: "~", value: "HD" },
+      ]}
+    />,
+  );
+  const removers = () => screen.getAllByRole("button", { name: "×" });
+  expect(removers().map((x) => x.tabIndex)).toEqual([0, 0, 0]);
+  // Another key does nothing, and is left to the page.
+  expect(fireEvent.keyDown(removers()[0], { key: "a" })).toBe(true);
+  expect(applied()).toHaveLength(3);
+  // Enter and Space each remove the chip's filter; the key is taken, so
+  // Space doesn't scroll the page too.
+  expect(fireEvent.keyDown(removers()[0], { key: "Enter" })).toBe(false);
+  expect(applied().map((f) => f.col)).toEqual(["Exposure", "Object"]);
+
+  const clear = screen.getByRole("button", { name: "clear all" });
+  expect(clear.tabIndex).toBe(0);
+  expect(fireEvent.keyDown(clear, { key: " " })).toBe(false);
+  expect(applied()).toEqual([]);
+});
+
+test("editing a filter keeps an operator its column's type doesn't list", () => {
+  // A Seq.No "is one of" comes from a ?seq_filter link. Seq.No is a number
+  // and numbers have no such operator, so the editor used to snap it to "="
+  // against the whole list: no rows.
+  render(
+    <Harness
+      columns={[...COLUMNS, SEQ_COL]}
+      initial={[
+        { col: SEQ_COL, op: "in", value: "10, 20" },
+        { col: "Exposure", op: "matches", value: "3" },
+      ]}
+    />,
+  );
+  const [seqChip, oddChip] = screen.getAllByTitle("Edit filter");
+  fireEvent.click(seqChip);
+  let form = screen.getByRole("dialog", { name: "Edit filter" });
+  let op = within(form).getByLabelText("Operator") as HTMLSelectElement;
+  expect(op.value).toBe("in");
+  expect(within(op).getByRole("option", { name: "is one of" })).toBeDefined();
+  // The number operators are all still there to change to.
+  expect(within(op).getByRole("option", { name: "between" })).toBeDefined();
+  fireEvent.change(within(form).getByLabelText("Filter value"), {
+    target: { value: "10, 20, 30" },
+  });
+  fireEvent.click(within(form).getByRole("button", { name: "update filter" }));
+  expect(applied()[0]).toEqual({ col: SEQ_COL, op: "in", value: "10, 20, 30" });
+
+  // Moved to another column, the filter takes that column's operators.
+  fireEvent.click(seqChip);
+  form = screen.getByRole("dialog", { name: "Edit filter" });
+  fireEvent.focus(within(form).getByLabelText("Filter column"));
+  fireEvent.click(within(form).getByText("Exposure"));
+  op = within(form).getByLabelText("Operator") as HTMLSelectElement;
+  expect(op.value).toBe("=");
+  expect(within(op).queryByRole("option", { name: "is one of" })).toBeNull();
+  fireEvent.pointerDown(document.body);
+
+  // An operator no type lists (one from an older link) is kept under its
+  // own name.
+  fireEvent.click(oddChip);
+  form = screen.getByRole("dialog", { name: "Edit filter" });
+  op = within(form).getByLabelText("Operator") as HTMLSelectElement;
+  expect(op.value).toBe("matches");
+  expect(within(op).getByRole("option", { name: "matches" })).toBeDefined();
 });
 
 test("/ opens the form with the column search in focus", () => {

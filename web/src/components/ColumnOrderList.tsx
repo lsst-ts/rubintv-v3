@@ -50,7 +50,9 @@ function SortableRow({ col, index, count, onMove }: RowProps) {
     // grabbing anywhere (grip or label) starts a drag. `attributes` also make
     // the row the keyboard-draggable element (role/tabIndex/aria). The nudge
     // buttons stop pointer-down from reaching the row so a click on them never
-    // begins drag tracking.
+    // begins drag tracking, and Enter and Space likewise: on the row those
+    // pick it up for a keyboard drag, which also cancels the button's press.
+    // Only those two keys, so Escape and Tab still reach the page.
     <li
       ref={setNodeRef}
       className={"order-item" + (isDragging ? " dragging" : "")}
@@ -70,6 +72,9 @@ function SortableRow({ col, index, count, onMove }: RowProps) {
       <span
         className="order-nudge"
         onPointerDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+        }}
       >
         <button
           type="button"

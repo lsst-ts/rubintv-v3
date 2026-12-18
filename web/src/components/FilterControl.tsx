@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from "react";
 import type { Metadata } from "../lib/types";
 import {
   OPS_BY_TYPE,
@@ -185,7 +192,26 @@ function FilterForm({
   }, [columns, draftCol]);
 
   const draftType = draftCol ? typeOf(draftCol) : "string";
-  const availableOps = OPS_BY_TYPE[draftType];
+  // A filter being edited keeps its operator, even one its column's type
+  // doesn't list: a Seq.No "is one of" comes from a ?seq_filter link, and
+  // the number operators have none. Without it the snap below turned the
+  // filter into "=" against the whole list, which matches nothing. Picking
+  // another column goes back to that column's own operators.
+  const availableOps = useMemo(() => {
+    const ops = OPS_BY_TYPE[draftType];
+    if (
+      !initial ||
+      draftCol !== initial.col ||
+      ops.some(([op]) => op === initial.op)
+    ) {
+      return ops;
+    }
+    const label =
+      Object.values(OPS_BY_TYPE)
+        .flat()
+        .find(([op]) => op === initial.op)?.[1] ?? initial.op;
+    return [...ops, [initial.op, label] as [string, string]];
+  }, [draftType, draftCol, initial]);
 
   // Snap the op to a valid one for the column type.
   useEffect(() => {
@@ -350,6 +376,16 @@ export function FilterControl({
   );
 }
 
+// The chip bar's × and "clear all" are spans in a button's role, which the
+// keyboard can't reach or press as it can a real button: with a tab stop,
+// this gives them Enter and Space.
+const pressOnKey = (press: () => void) => (e: ReactKeyboardEvent) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  // Space would otherwise scroll the page as well.
+  e.preventDefault();
+  press();
+};
+
 // One active filter as a chip. Clicking its body opens the same form, seeded
 // with the filter, to edit it in place; the × removes it.
 function FilterChip({
@@ -385,7 +421,14 @@ function FilterChip({
           </span>
           <span className="val">{filter.value}</span>
         </button>
-        <span className="x" role="button" title="Remove filter" onClick={onRemove}>
+        <span
+          className="x"
+          role="button"
+          tabIndex={0}
+          title="Remove filter"
+          onClick={onRemove}
+          onKeyDown={pressOnKey(onRemove)}
+        >
           ×
         </span>
       </span>
@@ -438,7 +481,13 @@ export function FilterBar({
         />
       ))}
       {filters.length > 1 && (
-        <span className="filter-clear" role="button" onClick={() => setFilters([])}>
+        <span
+          className="filter-clear"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFilters([])}
+          onKeyDown={pressOnKey(() => setFilters([]))}
+        >
           clear all
         </span>
       )}

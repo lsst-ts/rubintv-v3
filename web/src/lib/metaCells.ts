@@ -20,7 +20,9 @@ export function cellFlagClass(raw: unknown): string {
 // metadata panel so a value reads the same in both. Integers and non-numeric values pass through unchanged — only
 // a value with a fractional part is truncated (a whole number like 5 must not
 // render as "5.000", which the old unconditional toFixed(3) produced for every
-// JSON number).
+// JSON number). A value too small for three decimals (under 0.001 either side
+// of zero) would read as a bare "0.000", sign and all gone, so it is written
+// to three significant figures in exponent form instead ("1.00e-7").
 export function formatCell(value: unknown): { display: string; title?: string } {
   if (value === null || value === undefined || value === "")
     return { display: "—" };
@@ -28,6 +30,10 @@ export function formatCell(value: unknown): { display: string; title?: string } 
   if (typeof value === "number" || /^-?\d*\.\d+$/.test(s)) {
     const n = Number(value);
     if (!Number.isNaN(n) && !Number.isInteger(n)) {
+      if (Math.abs(n) < 0.001) {
+        const exp = n.toExponential(2);
+        return exp === s ? { display: s } : { display: exp, title: s };
+      }
       const trunc = (Math.trunc(n * 1000) / 1000).toFixed(3);
       return trunc === s ? { display: s } : { display: trunc, title: s };
     }

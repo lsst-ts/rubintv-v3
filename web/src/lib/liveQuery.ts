@@ -5,7 +5,7 @@
 // difference. The site-wide detector and readback messages carry their data
 // and are written straight into the cache.
 
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 import { debugLog } from "./debug";
 import { metadataKey, metadataRewritten } from "./metadata";
 import { redisLinkFrom, redisLinkKey, writtenTimes } from "./redisLink";
@@ -44,6 +44,69 @@ export const queryKeys = {
   detectorWritten: () => ["detectorWritten"] as const,
   redisLink: redisLinkKey,
 };
+
+// Queries that a message was for while their first fetch was in flight, each
+// waiting to be asked again when it lands (see refresh).
+const overtaken = new WeakSet<Query>();
+
+// Refetch the queries under a key, the server having said their answer has
+// changed. A query still on its first fetch can't be restarted: with nothing
+// to show meanwhile, TanStack hands back the fetch already in flight, whose
+// answer may have been worked out before the change, and then counts the
+// query as fresh. So such a query is asked again when that answer lands:
+// once, however many messages came while it was on its way. Metadata has its
+// own version of this (lib/metadata), as its fetch must not be restarted
+// even when it holds data.
+function refresh(qc: QueryClient, queryKey: readonly unknown[]): void {
+  const cache = qc.getQueryCache();
+  for (const query of cache.findAll({ queryKey })) {
+    const { data, fetchStatus } = query.state;
+    if (data !== undefined || fetchStatus === "idle" || overtaken.has(query)) {
+      continue;
+    }
+    overtaken.add(query);
+    const stop = cache.subscribe((event) => {
+      if (event.query !== query) return;
+      // Still on its way: a retry, or the invalidation below going by.
+      if (event.type !== "removed" && query.state.fetchStatus !== "idle") {
+        return;
+      }
+      stop();
+      overtaken.delete(query);
+      // A fetch that failed, or was dropped with its page, left no answer to
+      // be out of date.
+      if (query.state.data !== undefined) {
+        void qc.invalidateQueries({ queryKey: query.queryKey, exact: true });
+      }
+    });
+  }
+  void qc.invalidateQueries({ queryKey });
+}
+
+// The queries a camera message refreshes (the switch in applyLiveMessage, by
+// the first part of each key): what a page reads over REST and then keeps
+// current over the socket.
+const LIVE_QUERIES: ReadonlySet<unknown> = new Set([
+  "datePayload",
+  "calendar",
+  "nightReport",
+  "metadata",
+]);
+
+/** The tab's socket has opened for the first time. The server sends changes
+ *  only from when it hears the subscriptions, which is now, so a change that
+ *  landed after one of the live queries was answered and before this went
+ *  unannounced: ask again for those that already hold an answer. On a load
+ *  where the socket opens before the answers arrive there are none, and one
+ *  still in flight is left to finish (a change from here on is announced).
+ *  Config is not asked for again, as it is on a reconnect: it doesn't
+ *  change. */
+export function refreshLiveDataHeld(qc: QueryClient): void {
+  void qc.invalidateQueries({
+    predicate: (query) =>
+      LIVE_QUERIES.has(query.queryKey[0]) && query.state.data !== undefined,
+  });
+}
 
 // Both site-wide messages say whether Redis is being read. One without the
 // report (an older server) leaves what the page holds alone.
@@ -103,11 +166,7 @@ export function applyLiveMessage(qc: QueryClient, msg: LiveMessage): void {
       break;
     case "channelData":
     case "perDay":
-      if (date) {
-        qc.invalidateQueries({
-          queryKey: queryKeys.datePayload(location, camera, date),
-        });
-      }
+      if (date) refresh(qc, queryKeys.datePayload(location, camera, date));
       // The calendar is otherwise refreshed only on calendarUpdate (and at
       // day rollover, on dayChange): the store
       // publishes one when a date first appears, so refetching the (large,
@@ -116,30 +175,20 @@ export function applyLiveMessage(qc: QueryClient, msg: LiveMessage): void {
       // exists, yet adds a night to the calendar's per_day_dates, which the
       // per-day viewer's live mode and date picker read. It arrives about
       // once a night, so it's cheap.
-      if (type === "perDay") {
-        qc.invalidateQueries({ queryKey: queryKeys.calendar(location, camera) });
-      }
+      if (type === "perDay") refresh(qc, queryKeys.calendar(location, camera));
       break;
     case "nightReport":
-      if (date) {
-        qc.invalidateQueries({
-          queryKey: queryKeys.nightReport(location, camera, date),
-        });
-      }
+      if (date) refresh(qc, queryKeys.nightReport(location, camera, date));
       break;
     case "dayChange":
-      qc.invalidateQueries({ queryKey: queryKeys.calendar(location, camera) });
+      refresh(qc, queryKeys.calendar(location, camera));
       break;
     case "calendarUpdate":
       // A date was added or pruned by the store (e.g. the full sweep dropped a
       // stale warm-start date). Refresh the calendar so the picker reflects it;
       // also drop the (now possibly gone) date's payload so a stale grid clears.
-      qc.invalidateQueries({ queryKey: queryKeys.calendar(location, camera) });
-      if (date) {
-        qc.invalidateQueries({
-          queryKey: queryKeys.datePayload(location, camera, date),
-        });
-      }
+      refresh(qc, queryKeys.calendar(location, camera));
+      if (date) refresh(qc, queryKeys.datePayload(location, camera, date));
       break;
     default: {
       // Every type the server can send has been dealt with above. The types

@@ -45,6 +45,11 @@ export interface WebSocketOptions {
   // during the outage would otherwise never appear until the next event for
   // that topic — and to retry what failed meanwhile.
   onReconnect?: () => void;
+  // Called when the tab's first connect just works, after its subscriptions
+  // have been sent: the one open onReconnect is not called for. The server
+  // announces changes only from here on, so the caller asks again for what
+  // it was answered before this.
+  onFirstOpen?: () => void;
 }
 
 /**
@@ -57,7 +62,7 @@ export interface WebSocketOptions {
  */
 export function useWebSocket(
   url = `${BASE}/ws`,
-  { onReconnect }: WebSocketOptions = {},
+  { onReconnect, onFirstOpen }: WebSocketOptions = {},
 ) {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const socketRef = useRef<WebSocket | null>(null);
@@ -72,13 +77,16 @@ export function useWebSocket(
   const handlersRef = useRef<Set<MessageHandler>>(new Set());
   const backoffRef = useRef(500);
   // True from a socket being lost until the next one opens, so we can tell an
-  // open that just works (no refetch needed — queries load themselves) from
-  // one that ends an outage (refetch what was missed, retry what failed).
+  // open that just works (queries load themselves; only one answered before
+  // the open needs asking again) from one that ends an outage (refetch what
+  // was missed, retry what failed).
   const lostSinceOpenRef = useRef(false);
-  // Keep the latest callback without making the connect effect depend on it
-  // (which would tear down and rebuild the socket whenever it changes).
+  // Keep the latest callbacks without making the connect effect depend on
+  // them (which would tear down and rebuild the socket whenever one changes).
   const onReconnectRef = useRef(onReconnect);
   onReconnectRef.current = onReconnect;
+  const onFirstOpenRef = useRef(onFirstOpen);
+  onFirstOpenRef.current = onFirstOpen;
   // The connect effect's "retry now", for retryNow below.
   const retryRef = useRef<() => void>(() => {});
 
@@ -150,23 +158,37 @@ export function useWebSocket(
         }
         // An open that ends an outage: data may have changed while the socket
         // was down and live deltas for it are gone, and requests made
-        // meanwhile failed.
+        // meanwhile failed. Every open but a tab's first follows a loss, so
+        // the other branch is that first open, when it just works.
         if (lostSinceOpenRef.current) {
           onReconnectRef.current?.();
+        } else {
+          onFirstOpenRef.current?.();
         }
         lostSinceOpenRef.current = false;
       };
 
       sock.onmessage = (ev) => {
         heard();
+        let msg: ServerMessage;
         try {
-          const msg = JSON.parse(ev.data) as ServerMessage;
+          msg = JSON.parse(ev.data) as ServerMessage;
           // A heartbeat only says the socket is alive, which `heard` noted.
           if (msg.type === "heartbeat") return;
-          handlersRef.current.forEach((h) => h(msg));
         } catch {
-          // Ignore non-JSON frames.
+          // Ignore a frame that isn't one: not JSON, or JSON `null`.
+          return;
         }
+        // A handler that throws is a fault in the page, not in the frame, so
+        // it is reported, where it used to pass as silently as a bad frame.
+        // Caught per handler, so the others and later frames carry on.
+        handlersRef.current.forEach((h) => {
+          try {
+            h(msg);
+          } catch (err) {
+            console.error("A live message handler failed", msg.type, err);
+          }
+        });
       };
 
       sock.onclose = onLost;

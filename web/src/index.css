@@ -2002,6 +2002,8 @@ a.per-day-item:hover { background: var(--paper-3); border-color: var(--ink-soft)
   max-height: 80vh;
   overflow: auto;
 }
+/* Focused by script when it opens, like the shortcuts panel. */
+.cell-modal:focus { outline: none; }
 .cell-modal-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px;

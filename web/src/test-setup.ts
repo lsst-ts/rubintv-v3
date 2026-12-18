@@ -2,6 +2,7 @@ import { act } from "@testing-library/react";
 // @ts-expect-error - the app's program has no Node types, and wants none.
 import { transferableAbortController } from "node:util";
 import { vi } from "vitest";
+import type { LiveMessage } from "./lib/liveQuery";
 
 // Two places where Node's globals and jsdom's meet badly. Both are the test
 // environment's doing, not the app's: a browser has one of each.
@@ -102,8 +103,12 @@ export function openLiveSockets(): void {
 
 // Deliver a server frame to every socket (tests run one tab, so this is the
 // single live connection). Mirrors the wire format: a JSON-encoded frame
-// passed to `onmessage`, exactly as the real socket receives it.
-export function pushLiveMessage(frame: unknown): void {
+// passed to `onmessage`, exactly as the real socket receives it. The frame
+// is typed from the server's own message model (generated from
+// ws/protocol.py), so a test can't send a type or a field the server never
+// does; fields may be left out, as the page counts on none but the type. A
+// frame that is wrong on purpose goes through pushRawLiveFrame.
+export function pushLiveMessage(frame: LiveMessage): void {
   const json = JSON.stringify(frame);
   for (const sock of StubWebSocket.instances) {
     sock.onmessage?.({ data: json });

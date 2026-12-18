@@ -75,6 +75,26 @@ describe("sortSeqNums", () => {
     ]);
   });
 
+  it("sorts by value a column that holds a number in exponent form", () => {
+    // 5e-7 prints as "5e-7"; taken for text, it sent the whole column to a
+    // text sort, which ignores the sign and reads 0.12 as "twelve".
+    const m = {
+      "1": { ellip: -1 },
+      "2": { ellip: 0.5 },
+      "3": { ellip: 0.12 },
+      "4": { ellip: 5e-7 },
+      "5": { ellip: "2e1" },
+      "6": { ellip: -2 },
+    } as unknown as Metadata;
+    const all = [1, 2, 3, 4, 5, 6];
+    expect(sortSeqNums(all, m, { col: "ellip", dir: "asc" })).toEqual([
+      6, 1, 4, 3, 2, 5,
+    ]);
+    expect(sortSeqNums(all, m, { col: "ellip", dir: "desc" })).toEqual([
+      5, 2, 3, 4, 1, 6,
+    ]);
+  });
+
   it("sorts a string column case-insensitively, blanks last", () => {
     // note: 10→alpha, 11→"", 12→missing, 13→beta. Blanks (11,12) keep their
     // input order, which is 12 before 11.

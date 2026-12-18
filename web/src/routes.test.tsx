@@ -2133,9 +2133,9 @@ test("a metadata change asks the server for the difference from the held version
   }) as unknown as typeof fetch;
 
   renderAt("/local/lsstcam?date=2026-04-10");
+  act(() => openLiveSockets());
   await screen.findByRole("columnheader", { name: "Monitor" });
   expect(await screen.findByText("30")).toBeDefined();
-  act(() => openLiveSockets());
   // The subscription is per camera: the date plays no part in it.
   await waitFor(() =>
     expect(sentLiveFrames()).toContainEqual({

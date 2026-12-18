@@ -1,7 +1,9 @@
 import { useState } from "react";
 
-// A boolean flag persisted to localStorage under `key`, shared across the app
-// (the same key in any view reads/writes the same stored value). Persisting is
+// A boolean flag persisted to localStorage under `key`. The stored value is
+// read once, when the component mounts: two components mounted together with
+// the same key each keep their own state, and see the other's change only on
+// their next mount. Persisting is
 // best-effort: where localStorage is unavailable (private mode, jsdom) the flag
 // still works for the session. Mirrors the theme/density persistence pattern.
 export function usePersistentToggle(

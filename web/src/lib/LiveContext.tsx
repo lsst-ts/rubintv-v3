@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWebSocket, type ConnectionStatus, type Subscription } from "./ws";
-import { applyLiveMessage } from "./liveQuery";
+import { applyLiveMessage, refreshLiveDataHeld } from "./liveQuery";
 
 interface LiveValue {
   subscribe: (sub: Subscription) => () => void;
@@ -61,8 +61,13 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     qc.invalidateQueries();
     setReconnects((n) => n + 1);
   }, [qc]);
+  // The first open has nothing to make up for but the moments before it: a
+  // live query answered before the server heard this tab's subscriptions
+  // missed any change in between (see refreshLiveDataHeld).
+  const onFirstOpen = useCallback(() => refreshLiveDataHeld(qc), [qc]);
   const { status, subscribe, onMessage, retryNow } = useWebSocket(undefined, {
     onReconnect,
+    onFirstOpen,
   });
   const disconnected = useDisconnected(status);
 

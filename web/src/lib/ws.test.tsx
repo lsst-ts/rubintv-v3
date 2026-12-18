@@ -311,8 +311,10 @@ test("a non-JSON frame is skipped and later frames still arrive", () => {
   act(() => {
     result.current.onMessage((m) => seen.push(m));
   });
+  const complaints = vi.spyOn(console, "error").mockImplementation(() => {});
   act(() => {
     pushRawLiveFrame("not json");
+    pushRawLiveFrame("null");
     pushLiveMessage({ type: "channelData", camera: "c", data: { 1: {} } });
     pushLiveMessage({ type: "metadata", camera: "c" });
   });
@@ -320,6 +322,37 @@ test("a non-JSON frame is skipped and later frames still arrive", () => {
     { type: "channelData", camera: "c", data: { 1: {} } },
     { type: "metadata", camera: "c" },
   ]);
+  // A bad frame is the server's or the network's doing: nothing to report.
+  expect(complaints).not.toHaveBeenCalled();
+  complaints.mockRestore();
+});
+
+test("a handler that throws is reported, and stops nothing else", () => {
+  // It used to be swallowed with the bad frames, so a fault in applying a
+  // message left no trace at all.
+  const { result } = renderHook(() => useWebSocket());
+  const fault = new Error("a fault in the page");
+  const seen: unknown[] = [];
+  act(() => {
+    result.current.onMessage((m) => {
+      if (m.type === "metadata") throw fault;
+    });
+    result.current.onMessage((m) => seen.push(m.type));
+  });
+  const complaints = vi.spyOn(console, "error").mockImplementation(() => {});
+  act(() => {
+    pushLiveMessage({ type: "metadata", camera: "c" });
+    pushLiveMessage({ type: "channelData", camera: "c" });
+  });
+  expect(complaints).toHaveBeenCalledTimes(1);
+  expect(complaints).toHaveBeenCalledWith(
+    "A live message handler failed",
+    "metadata",
+    fault,
+  );
+  // The other handler got the frame, and both got the next.
+  expect(seen).toEqual(["metadata", "channelData"]);
+  complaints.mockRestore();
 });
 
 test("a socket that goes silent is given up on and replaced", () => {
@@ -376,6 +409,38 @@ test("a tab opened during an outage asks for a refetch when it first connects", 
   act(() => vi.advanceTimersByTime(500));
   openNewest();
   expect(onReconnect).toHaveBeenCalledTimes(1);
+});
+
+test("a first connect that just works is told apart from every later open", () => {
+  const onReconnect = vi.fn();
+  const onFirstOpen = vi.fn();
+  const { result } = renderHook(() =>
+    useWebSocket(undefined, { onReconnect, onFirstOpen }),
+  );
+  act(() => {
+    result.current.subscribe(DETECTORS);
+  });
+  // The subscriptions have gone by the time it is called: the server
+  // announces changes from then on.
+  onFirstOpen.mockImplementation(() =>
+    expect(sentOn(0)).toEqual([{ action: "subscribe", ...DETECTORS }]),
+  );
+  openNewest();
+  expect([onFirstOpen.mock.calls.length, onReconnect.mock.calls.length]).toEqual([1, 0]);
+
+  drop();
+  act(() => vi.advanceTimersByTime(500));
+  openNewest();
+  expect([onFirstOpen.mock.calls.length, onReconnect.mock.calls.length]).toEqual([1, 1]);
+});
+
+test("a first connect that follows failed tries is a reconnect, not a first open", () => {
+  const onFirstOpen = vi.fn();
+  renderHook(() => useWebSocket(undefined, { onFirstOpen }));
+  drop();
+  act(() => vi.advanceTimersByTime(500));
+  openNewest();
+  expect(onFirstOpen).not.toHaveBeenCalled();
 });
 
 test("unmounting closes the socket and cancels a pending retry", () => {
@@ -436,6 +501,61 @@ test("after a reconnect the provider refetches the views' data", async () => {
   openNewest();
   await act(async () => {});
   expect(fetches).toBe(2);
+});
+
+// A page with a camera's date and calendar (live data) and its config, each
+// request counted by the first part of its key. With `hold`, each request
+// waits until the test calls `answer`.
+function loadPage(hold: boolean) {
+  const counts: Record<string, number> = {};
+  const waiting: (() => void)[] = [];
+  globalThis.fetch = ((url: string) => {
+    const name = url.split("/").at(-1)!;
+    counts[name] = (counts[name] ?? 0) + 1;
+    const reply = { ok: true, json: () => Promise.resolve([]) };
+    return hold
+      ? new Promise((resolve) => waiting.push(() => resolve(reply)))
+      : Promise.resolve(reply);
+  }) as unknown as typeof fetch;
+  function Reads({ queryKey }: { queryKey: string[] }) {
+    useQuery({
+      queryKey,
+      queryFn: () => fetch(`/api/${queryKey[0]}`).then((r) => r.json()),
+    });
+    return null;
+  }
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <LiveProvider>
+        <Reads queryKey={["datePayload", "l", "c", "2026-04-10"]} />
+        <Reads queryKey={["calendar", "l", "c"]} />
+        <Reads queryKey={["camera", "l", "c"]} />
+      </LiveProvider>
+    </QueryClientProvider>,
+  );
+  return { counts, answer: () => waiting.splice(0).forEach((go) => go()) };
+}
+
+test("a load whose socket opens before its data arrives asks for nothing twice", async () => {
+  const { counts, answer } = loadPage(true);
+  await act(async () => {});
+  openNewest();
+  await act(async () => answer());
+  await act(async () => {});
+  expect(counts).toEqual({ datePayload: 1, calendar: 1, camera: 1 });
+});
+
+test("live data answered before the socket first opens is asked for again, once", async () => {
+  // The server announces changes only from the subscribe, which goes out
+  // when the socket opens: one that landed after these answers and before
+  // it would otherwise wait for the next change, or for ever.
+  const { counts } = loadPage(false);
+  await act(async () => {});
+  expect(counts).toEqual({ datePayload: 1, calendar: 1, camera: 1 });
+  openNewest();
+  await act(async () => {});
+  // Not the camera's config, which a change on the server doesn't touch.
+  expect(counts).toEqual({ datePayload: 2, calendar: 2, camera: 1 });
 });
 
 test("a status poll that gets through brings the retry forward; other queries don't", async () => {
