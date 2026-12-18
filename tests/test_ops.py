@@ -268,7 +268,7 @@ def test_status_reports_warm_start_from_cached_snapshot(tmp_path: Path) -> None:
     slice_dir = tmp_path / CACHE_VERSION / "test" / "auxtel"
     slice_dir.mkdir(parents=True)
     (slice_dir / "2025-01-01.json").write_text(
-        f'{{"version": "{CACHE_VERSION}", "channels": {{}}, '
+        f'{{"version": "{CACHE_VERSION}", "channels": {{"monitor": [1]}}, '
         '"extensions": {}, "per_day": {}, "night_report_keys": []}'
     )
     with run_app(cache_dir=tmp_path) as client:

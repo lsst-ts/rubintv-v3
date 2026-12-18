@@ -48,6 +48,7 @@ from lsst.ts.rubintv.api.schemas import (
 )
 from lsst.ts.rubintv.build_info import commit_date, git_sha, is_release
 from lsst.ts.rubintv.data.redis_inputs import READBACK_SUFFIX, RedisUnavailable
+from lsst.ts.rubintv.data.tasks import RescanInFlight
 from lsst.ts.rubintv.logging import get_logger
 from lsst.ts.rubintv.state import AppState
 from pydantic import BaseModel
@@ -307,7 +308,18 @@ async def flush_historical(
     if state.flush_historical is None:  # pragma: no cover - always wired
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "flush not available")
     log.warning("admin.flush_historical.request", user=user or "?")
-    removed = await state.flush_historical()
+    try:
+        removed = await state.flush_historical()
+    except RescanInFlight:
+        # The rescan an earlier flush started is still running: a second
+        # flush would empty the store again and start the cold load over,
+        # so nothing was done, and the reply says so.
+        log.warning("admin.flush_historical.skipped", user=user or "?")
+        return AdminActionOut(
+            ok=False,
+            detail="not flushed: the rescan from the last flush is still running",
+        )
+    log.warning("admin.flush_historical", user=user or "?", slices_removed=removed)
     return AdminActionOut(ok=True, detail=f"cleared {removed} cached slices")
 
 
@@ -323,6 +335,8 @@ async def flush_redis(
             status.HTTP_503_SERVICE_UNAVAILABLE, "redis is not configured"
         )
     try:
+        # The app's own picture of Redis (cluster status, control readbacks)
+        # is emptied with it: see ``RedisInputs.flushdb``.
         await state.redis.flushdb()
     except RedisUnavailable as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc

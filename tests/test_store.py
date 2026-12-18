@@ -918,6 +918,109 @@ async def test_reconcile_reports_surviving_changed_dates() -> None:
     assert again.dropped == set() and again.changed == set()
 
 
+def _drain(bus: EventBus) -> set[StoreChange]:
+    """Everything published and not yet read by the bus's one subscriber."""
+    (queue,) = bus._queues  # noqa: SLF001
+    return {queue.get_nowait() for _ in range(queue.qsize())}
+
+
+_FRAME = "auxtel/2026-04-10/monitor/000001/a.png"
+_FRAME_2 = "auxtel/2026-04-10/monitor/000002/a.png"
+_MOVIE = "auxtel/2026-04-10/movies/final/m.mp4"
+_REPORT = "auxtel/2026-04-10/night_report/auxtel_night_report_2026-04-10_md.json"
+_PLOT = "auxtel/2026-04-10/night_report/Coverage/airmass.png"
+_METADATA = "auxtel/2026-04-10/metadata.json"
+
+
+@pytest.mark.parametrize(
+    ("gone", "expected"),
+    [
+        ({_FRAME_2}, {"channelData"}),
+        ({_MOVIE}, {"channelData", "perDay"}),
+        ({_PLOT}, {"channelData", "nightReport"}),
+        ({_REPORT, _PLOT}, {"channelData", "nightReport"}),
+        ({_METADATA}, {"channelData", "metadata"}),
+        (
+            {_FRAME_2, _MOVIE, _PLOT, _METADATA},
+            {"channelData", "perDay", "nightReport", "metadata"},
+        ),
+    ],
+    ids=["frame", "movie", "plot", "report", "metadata", "one-of-each"],
+)
+async def test_reconcile_publishes_the_change_of_each_kind_a_surviving_date_lost(
+    gone: set[str], expected: set[str]
+) -> None:
+    # Whatever went, the date's pages were told ``channelData`` and nothing
+    # else. An open Nightly Summary hears only ``nightReport``, so it kept a
+    # removed plot; the per-day date lists are refetched only on ``perDay``,
+    # so a removed movie's night stayed; and the table's rows only on
+    # ``metadata``.
+    bus = EventBus()
+    store = EventStore(bus)
+    keys = {_FRAME, _FRAME_2, _MOVIE, _REPORT, _PLOT, _METADATA}
+    async with bus.subscribe():
+        await store.apply([created(key) for key in sorted(keys)])
+        _drain(bus)
+        outcome = await store.reconcile(
+            ("local", "auxtel"), keys - gone, ScanScope(dates=frozenset({"2026-04-10"}))
+        )
+        published = _drain(bus)
+    assert outcome.changed == {"2026-04-10"}
+    assert published == {
+        StoreChange(kind, "local", "auxtel", "2026-04-10")  # type: ignore[arg-type]
+        for kind in expected
+    }
+
+
+async def test_reconcile_publishes_the_kinds_a_dropped_date_held() -> None:
+    # A date that goes whole is a calendar change, which the camera's pages
+    # hear. A Nightly Summary open on it hears only ``nightReport``.
+    bus = EventBus()
+    store = EventStore(bus)
+    async with bus.subscribe():
+        await store.apply([created(_FRAME), created(_REPORT)])
+        _drain(bus)
+        outcome = await store.reconcile(
+            ("local", "auxtel"), set(), ScanScope(dates=frozenset({"2026-04-10"}))
+        )
+        published = _drain(bus)
+    assert outcome.dropped == {"2026-04-10"}
+    assert published == {
+        StoreChange("calendarUpdate", "local", "auxtel", "2026-04-10"),
+        StoreChange("nightReport", "local", "auxtel", "2026-04-10"),
+    }
+
+
+async def test_reconcile_drops_a_date_that_holds_nothing() -> None:
+    # No listing leaves one, but a cache slice written empty by an older
+    # version loads as one. With nothing in it to find stale, it was passed
+    # over, and stayed on the calendar for good.
+    bus = EventBus()
+    store = EventStore(bus)
+    store.load_snapshot(
+        {("local", "auxtel"): {"2026-04-09": DateIndex(), "2026-04-10": DateIndex()}}
+    )
+    async with bus.subscribe():
+        outcome = await store.reconcile(
+            ("local", "auxtel"), set(), ScanScope(dates=frozenset({"2026-04-10"}))
+        )
+        published = _drain(bus)
+    assert outcome.dropped == {"2026-04-10"} and outcome.changed == set()
+    # The date the listing didn't cover is left for its own.
+    assert store.calendar("local", "auxtel") == ["2026-04-09"]
+    assert published == {StoreChange("calendarUpdate", "local", "auxtel", "2026-04-10")}
+
+
+async def test_dry_run_keeps_a_date_that_holds_nothing() -> None:
+    store = EventStore(reconcile_dry_run=True)
+    store.load_snapshot({("local", "auxtel"): {"2026-04-10": DateIndex()}})
+    outcome = await store.reconcile(
+        ("local", "auxtel"), set(), ScanScope(dates=frozenset({"2026-04-10"}))
+    )
+    assert outcome.dropped == set()
+    assert store.calendar("local", "auxtel") == ["2026-04-10"]
+
+
 def test_ext_info_record_reports_changes() -> None:
     ext = ExtInfo()
     assert ext.record(1, "png") is True  # sets the default

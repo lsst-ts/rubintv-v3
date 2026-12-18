@@ -217,10 +217,11 @@ but `poll.ready` and `day.rollover` carries the `location`.
 | `poll.current.start` | info | A location's current-day poll started; the `day` and the `prefixes` it lists. |
 | `poll.current.heartbeat` | info | Every 60 cycles while polling, so about once a minute: the `cycles` it covers, their shortest, mean and longest time (`cycle_seconds_min`, `cycle_seconds_mean`, `cycle_seconds_max`), and `keys_last_cycle`. A cycle has no line of its own, and nor do its listings unless they changed something (`poll.scan`). Its absence means the loop isn't running. |
 | `poll.current.slow` | warning | A cycle took longer than 5 s (`cycle_seconds`); logged on entering the slow state. The page shows an "S3 slow" notice. |
-| `poll.current.error` | error | A cycle failed, nearly always S3 unreachable; traceback attached. The location's pages show "S3 unreachable" and the poll retries every cycle. Logged as the failures begin and then once a minute while every cycle goes on failing, with how long that has been (`failing_seconds`). |
+| `poll.current.error` | error | A cycle failed, nearly always S3 unreachable; traceback attached. `fault` says which side it was on: `s3` for the bucket (its endpoint can't be reached or timed out, it refused the request, the location has no client, or a listing was cut short), `app` for an error in the app's own code. The location's pages show "S3 unreachable" for either, and the poll retries every cycle. Logged as the failures begin and then once a minute while every cycle goes on failing, with how long that has been (`failing_seconds`). |
 | `poll.current.recovered` | info | A cycle reached S3 again after `failed_seconds` of failing ones. |
 | `poll.current.stalled` | error | A cycle has been running for over 60 s (`running_seconds`) and hasn't finished, so today's index is no longer following the bucket; `last_poll_age_seconds` is how long since a cycle last succeeded. Logged once per stall, by a watchdog that looks every 10 s. The page shows "Poll stalled". |
 | `poll.current.resumed` | info | A stalled cycle ended after `cycle_seconds`, and the poll carries on. |
+| `poll.loop.exited` | error | One of the poll loops ended while the app was running: `task` names it (`poll-current-`, `poll-previous-` or `poll-historical-` and its `location`, or `poll-watchdog`, which has no location), with a traceback if it raised. A loop is meant to run until shutdown, and nothing starts it again: what it did has stopped (for a current-day loop the location's "Last poll" age only grows) until the pod is restarted. |
 | `poll.ready` | info | Every location's first current-day poll has ended (failed and stalled ones count); the pod reports ready from here. |
 | `day.rollover` | info | The observing day changed at 12:00 UTC (`from_`, `to`). Logged once, by the first location's poll to notice. |
 
@@ -284,6 +285,8 @@ unreadable", "Cache not writable", "Cache not responding").
 | `cache.loaded` | info | A warm start: `location_cameras` and `date_slices` read from the cache. |
 | `cache.disabled` | info / warning | No cache, so every start is cold. A `warning` (with the `error`) means the directory couldn't be created; an `info` line follows it, and is the only line when no directory is configured. |
 | `cache.load.skip` | warning | A cache file couldn't be read and was skipped; its dates come from the next listing. |
+| `cache.load.unconfigured` | info | At startup, `slices` in the cache belong to `cameras` (each `location/camera`) the config no longer has, and weren't loaded. The files stay on the volume. |
+| `cache.load.empty` | info | At startup, `slices` in the cache held nothing (an older version could write one) and weren't loaded, so their dates aren't on the calendar. The files stay on the volume. |
 | `cache.written` | info | A `location`'s cache was written after its full sweep. |
 | `cache.write.failed` | warning | Writing one cache file failed (disk full, say); the app carries on. |
 | `cache.write.stalled` | warning | The cache volume hasn't taken a write within `waited_seconds` (5 s for the `slices` a scan changed, 60 s for the `rewrite` after a full sweep; `what` says which). Scans stop waiting for it and carry on, so the pages stay live, but the cache falls behind until it finishes: a restart meanwhile would start from an older index. A volume that has hung, not failed, looks like this. |
@@ -349,7 +352,7 @@ one `redis.connected`.
 | `redis.detector.seed_failed` | warning | A detector status stream couldn't be read on connect (its key holds something other than a stream); it is left out until the next connect. |
 | `redis.detector.bad_payload` | warning | A detector status entry wasn't a JSON object and was ignored. |
 | `redis.set` | info | A control value was written (`key`). |
-| `redis.flushdb` | warning | The whole Redis database was flushed by an admin. |
+| `redis.flushdb` | warning | The whole Redis database was flushed by an admin. What the app held of it goes too: Cluster Status and the Admin page's readbacks are empty until Redis is written to again. |
 | `redis.detector.seed_start` | debug | Seeding detector status from the latest stream entries. Set `DEBUG` to trace cluster status end to end. |
 | `redis.detector.seed_entry` | debug | One stream's latest entry read. |
 | `redis.detector.seed_empty` | debug | A stream had no entries. |
@@ -372,6 +375,7 @@ Each logs the authenticated `user` (`admin.denied`: whoever asked).
 | `admin.restart_workers` | warning | A detector `set`'s workers were asked to restart. |
 | `admin.flush_historical.request` | warning | A flush of the cache and index was requested. |
 | `admin.flush_historical` | warning | The flush happened (`slices_removed`); a full rescan follows. |
+| `admin.flush_historical.skipped` | warning | A flush was asked for while the rescan from an earlier one was still running, and nothing was done: it would have emptied the index again and started the load over. The Admin page says so. |
 | `admin.flush_redis.request` | warning | A flush of the whole Redis database was requested. |
 | `admin.denied` | warning | An admin request was refused (403). `reason` is `no_user` (no `X-Auth-Request-User` reached the app; `user` is `null`) or `not_admin` (signed in, but not on the site's `admin_for` list); also the `path`. |
 

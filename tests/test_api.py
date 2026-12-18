@@ -468,6 +468,83 @@ def test_admin_flush_historical_empties_the_store_and_lists_again(
     assert wait_until(lambda: dates() == [DATE])
 
 
+def test_admin_flush_historical_reads_as_loading_and_is_not_repeated_meanwhile(
+    seeded_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # After a flush the Status page went on reading "all history loaded"
+    # over the emptied index, and a second click while the rescan ran
+    # emptied whatever it had put back and started the cold load again.
+    logged = _record_admin_log(monkeypatch)
+    state = seeded_client.app.state.app_state  # type: ignore[attr-defined]
+    clears: list[None] = []
+    clear = state.store.clear
+    monkeypatch.setattr(state.store, "clear", lambda: clears.append(clear()))
+    headers = {"X-Auth-Request-User": "tester"}
+
+    def status() -> dict[str, Any]:
+        return seeded_client.get("/api/health/status").json()  # type: ignore[no-any-return]
+
+    def loaded() -> bool:
+        body = status()
+        return not body["historical_loading"] and all(
+            cam["recent_ready"] and cam["full_complete"] for cam in body["cameras"]
+        )
+
+    def flush() -> dict[str, Any]:
+        resp = seeded_client.post("/api/admin/flush-historical", headers=headers)
+        assert resp.status_code == 200
+        return resp.json()  # type: ignore[no-any-return]
+
+    assert wait_until(loaded), "the first load never finished"
+
+    # Every listing from here on is held, so the rescan can't finish until
+    # the test lets it.
+    release = threading.Event()
+    scan, list_dates = S3Poller.scan, S3Poller.list_dates
+
+    def held_scan(self: S3Poller, location: str, prefix: str) -> ScanResult:
+        release.wait(60)
+        return scan(self, location, prefix)
+
+    def held_dates(self: S3Poller, location: str, camera: str) -> set[str]:
+        release.wait(60)
+        return list_dates(self, location, camera)
+
+    monkeypatch.setattr(S3Poller, "scan", held_scan)
+    monkeypatch.setattr(S3Poller, "list_dates", held_dates)
+    try:
+        assert flush() == {"ok": True, "detail": "cleared 0 cached slices"}
+        body = status()
+        assert body["historical_loading"] is True
+        assert [loc["historical_loading"] for loc in body["locations"]] == [True]
+        assert body["cameras"]
+        assert not any(
+            cam["recent_ready"] or cam["full_complete"] for cam in body["cameras"]
+        )
+
+        assert flush() == {
+            "ok": False,
+            "detail": "not flushed: the rescan from the last flush is still running",
+        }
+        assert len(clears) == 1
+    finally:
+        release.set()
+
+    # The rescan finishes, the page says so, and a flush is taken again.
+    assert wait_until(loaded), "the rescan never finished"
+    assert flush()["ok"] is True
+    assert len(clears) == 2
+    user = {"user": "tester"}
+    assert logged == [
+        ("admin.flush_historical.request", user),
+        ("admin.flush_historical", {**user, "slices_removed": 0}),
+        ("admin.flush_historical.request", user),
+        ("admin.flush_historical.skipped", user),
+        ("admin.flush_historical.request", user),
+        ("admin.flush_historical", {**user, "slices_removed": 0}),
+    ]
+
+
 def test_calendar(seeded_client: TestClient) -> None:
     resp = seeded_client.get("/api/locations/test/cameras/lsstcam/calendar")
     body = resp.json()

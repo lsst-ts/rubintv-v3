@@ -116,6 +116,18 @@ def test_apply_detector_entry_bad_json_is_ignored() -> None:
     assert store.all() == {}
 
 
+def test_apply_detector_entry_takes_only_ascii_digits_for_a_queue_length() -> None:
+    """``str.isdigit`` passes characters ``int`` refuses (a superscript two):
+    such a status is kept as it came, where it used to raise on every read
+    of the entry."""
+    store = DetectorStore()
+    apply_detector_entry(store, "S", {"data": json.dumps({"0": "\u00b2", "1": "7"})})
+    assert store.all()["S"]["workers"] == {
+        "0": {"status": "\u00b2"},
+        "1": {"status": "queued", "queue_length": 7},
+    }
+
+
 def test_apply_detector_entry_non_numeric_worker_count_is_dropped() -> None:
     # A worker_count whose status isn't an int is dropped rather than crashing
     # the reader; the workers it arrived with are still stored.
@@ -248,6 +260,54 @@ async def test_set_value_and_flushdb_use_the_connection() -> None:
     await inputs.flushdb()
     assert fake.flushed is True
     assert fake.store == {}
+
+
+async def test_a_flush_empties_what_the_app_holds_of_redis_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The flush takes the status streams and the readbacks with it, and
+    # raises no event a reader would hear. Cluster Status went on showing
+    # every set as it was before, until the producer next changed it.
+    _clock(monkeypatch, time=1_700_000_100.0)
+    bus, controls, detectors = EventBus(), ControlStore(), DetectorStore()
+    inputs = RedisInputs(None, bus, controls, detectors, [])
+    inputs._redis = _FakeRedis()  # type: ignore[assignment]
+    controls.set("RUBINTV_CONTROL_AOS_PIPELINE_READBACK", "DANISH")
+    detectors.set("sfmSet0", {"workers": {"0": {"status": "busy"}}}, 1_700_000_000.0)
+    assert detectors.ages() == {"sfmSet0": 100.0}
+
+    async with bus.subscribe():
+        await inputs.flushdb()
+        (queue,) = bus._queues  # noqa: SLF001
+        published = [queue.get_nowait() for _ in range(queue.qsize())]
+
+    assert controls.all() == {}
+    assert detectors.all() == {} and detectors.ages() == {}
+    # Both site-wide topics, as when a reader finds a change: each message
+    # carries the (now empty) snapshot to the pages that are open.
+    assert published == [
+        StoreChange("detectorStatus", "*", ""),
+        StoreChange("controlReadback", "*", ""),
+    ]
+
+
+async def test_a_flush_redis_does_not_take_leaves_what_the_app_holds() -> None:
+    class _Gone:
+        async def flushdb(self) -> None:
+            raise RedisConnectionError("refused")
+
+    bus, controls, detectors = EventBus(), ControlStore(), DetectorStore()
+    inputs = RedisInputs(None, bus, controls, detectors, [])
+    inputs._redis = _Gone()  # type: ignore[assignment]
+    controls.set("K_READBACK", "V")
+    detectors.set("sfmSet0", {"workers": {}})
+    async with bus.subscribe():
+        with pytest.raises(RedisUnavailable):
+            await inputs.flushdb()
+        (queue,) = bus._queues  # noqa: SLF001
+        assert queue.empty()
+    assert controls.all() == {"K_READBACK": "V"}
+    assert detectors.all() == {"sfmSet0": {"workers": {}}}
 
 
 @pytest.mark.parametrize(

@@ -265,14 +265,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     state.redis = redis_inputs
 
     async def flush_historical() -> int:
+        # Not while the rescan an earlier flush started is still refilling
+        # the store (raises ``RescanInFlight``, which the endpoint reports):
+        # this one would empty it again and start the cold load over.
+        engine.ensure_no_rescan_in_flight()
         # cache.clear() unlinks thousands of files; run it off the loop so the
         # admin request (and everything else) isn't stalled for its duration.
         removed = await asyncio.to_thread(cache.clear)
         store.clear()
         # The poller is stateless, so the rescan re-lists the bucket and
-        # refills the emptied store with nothing further to undo here.
+        # refills the emptied store with nothing further to undo here. It
+        # also puts the scan progress the status endpoint reports back to
+        # the start. The endpoint logs the flush, with who asked for it.
         engine.trigger_rescan()
-        log.warning("admin.flush_historical", slices_removed=removed)
         return removed
 
     state.flush_historical = flush_historical
