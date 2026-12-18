@@ -28,6 +28,7 @@ import io
 import json
 from collections.abc import Callable
 from email.message import Message
+from http.client import BadStatusLine, IncompleteRead
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
@@ -153,6 +154,33 @@ def test_transport_failures_are_unreachable(
         ConsDbClient(URL).query_sync("SELECT 1")
 
     assert caught.value.__cause__ is exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [IncompleteRead(b"13 bytes read", 987), BadStatusLine("HTTP/9 secret")],
+    ids=["cut short", "not http"],
+)
+def test_a_reply_that_http_client_cannot_read_is_a_consdb_error(
+    monkeypatch: pytest.MonkeyPatch, exc: Exception
+) -> None:
+    # http.client's own errors are not OSErrors. They used to pass through
+    # as themselves, which the guide did not report on its page. Named by
+    # class only: their text can quote what the server sent.
+    monkeypatch.setattr(consdb, "urlopen", raising(exc))
+
+    with pytest.raises(ConsDbError) as caught:
+        ConsDbClient(URL).query_sync("SELECT 1")
+
+    name = type(exc).__name__
+    assert str(caught.value) == f"ConsDB's reply could not be read ({name})"
+    assert caught.value.__cause__ is exc
+
+
+def test_a_url_with_no_scheme_is_a_consdb_error_too() -> None:
+    # No stub: Request itself refuses it, before anything is sent.
+    with pytest.raises(ConsDbError, match="request not sent"):
+        ConsDbClient("/consdb/query").query_sync("SELECT 1")
 
 
 def test_a_header_the_http_client_refuses_does_not_leak_the_token() -> None:

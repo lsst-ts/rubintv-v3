@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -114,8 +115,10 @@ class ConsDbClient:
         }
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
-        req = Request(self.url, data=body, headers=headers, method="POST")
         try:
+            # Request() is inside the try: it is what refuses a URL with no
+            # scheme, with the ValueError caught below.
+            req = Request(self.url, data=body, headers=headers, method="POST")
             with urlopen(req, timeout=self._timeout) as resp:
                 raw = resp.read()
         except HTTPError as exc:
@@ -125,6 +128,14 @@ class ConsDbClient:
             except Exception:  # noqa: BLE001 - the status is the message
                 pass
             raise ConsDbError(f"ConsDB HTTP {exc.code}: {exc.reason} {detail}") from exc
+        except HTTPException as exc:
+            # A reply cut short or not HTTP at all (IncompleteRead,
+            # BadStatusLine): http.client's own errors, which are not
+            # OSErrors and so used to get past this as something other than
+            # a ConsDbError. Named by class: their text can quote the reply.
+            raise ConsDbError(
+                f"ConsDB's reply could not be read ({type(exc).__name__})"
+            ) from exc
         except (URLError, TimeoutError, OSError) as exc:
             raise ConsDbError(f"ConsDB unreachable: {exc}") from exc
         except ValueError:
