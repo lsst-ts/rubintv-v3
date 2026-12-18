@@ -13,7 +13,7 @@ import type { CalendarOut, CameraOut } from "./types";
 // the camera/location lists come from the same config API the Home/Location
 // views already use.
 
-export interface ShellTab {
+interface ShellTab {
   id: string;
   label: string;
   // Path relative to /:location/:camera ("" = the Table view itself).
@@ -24,7 +24,7 @@ export interface ShellTab {
 // Whether a camera's config offers a Nightly Summary at all. The prefix is
 // what advertises one; the label is an optional rename (auxtel sets only the
 // prefix, so it takes the default).
-export function offersNightReport(cam: CameraOut | undefined): boolean {
+function offersNightReport(cam: CameraOut | undefined): boolean {
   return !!(cam?.night_report_label || cam?.night_report_prefix);
 }
 
@@ -70,7 +70,7 @@ export function tabsForCamera(
   return tabs;
 }
 
-export interface ShellNav {
+interface ShellNav {
   // The site-wide system page in view, if any (detectors/admin/status).
   system: "detectors" | "admin" | "status" | null;
   // The active camera-view tab id (matches a tabsForCamera id).

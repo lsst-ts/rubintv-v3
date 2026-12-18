@@ -43,8 +43,8 @@ test("text mode copies, says so, then reverts after a moment", async () => {
 });
 
 test("icon mode keeps its label as the name and confirms in the tooltip", async () => {
-  render(<CopyButton icon text="dataId=7" label="Copy dataId" />);
-  const btn = screen.getByRole("button", { name: "Copy dataId" });
+  render(<CopyButton icon text="dataId=7" />);
+  const btn = screen.getByRole("button", { name: "Copy row" });
   expect(btn.getAttribute("title")).toBe("dataId=7");
   expect(btn.className).not.toContain("copied");
 
@@ -54,13 +54,6 @@ test("icon mode keeps its label as the name and confirms in the tooltip", async 
 
   act(() => vi.advanceTimersByTime(1500));
   expect(btn.getAttribute("title")).toBe("dataId=7");
-});
-
-test("an explicit title overrides the previewed text", () => {
-  render(<CopyButton icon text="x" title="Copy the row's dataId" />);
-  expect(screen.getByRole("button").getAttribute("title")).toBe(
-    "Copy the row's dataId",
-  );
 });
 
 test("a blocked clipboard leaves the button unchanged", async () => {

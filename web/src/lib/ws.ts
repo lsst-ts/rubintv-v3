@@ -36,7 +36,7 @@ const MAX_BACKOFF_MS = 10_000;
 // margin, so one late frame doesn't cost a reconnect.
 export const SILENCE_LIMIT_MS = 45_000;
 
-export interface WebSocketOptions {
+interface WebSocketOptions {
   // Called when a socket opens after one was lost: a reconnect following a
   // drop, or the first connect of a tab if its earlier tries failed (it was
   // opened while the server was unreachable). Not a first connect that just

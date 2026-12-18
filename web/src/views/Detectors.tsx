@@ -137,7 +137,6 @@ export function Detectors() {
           name="sfmStep1b"
           title="SFM Step 1b"
           payload={sets.sfmStep1b}
-          fallbackCount={8}
         />
       </div>
 
@@ -174,7 +173,6 @@ export function Detectors() {
           name="aosStep1b"
           title="AOS Step 1b"
           payload={sets.aosStep1b}
-          fallbackCount={8}
         />
       </div>
 
@@ -373,12 +371,7 @@ function CanvasSection({
   );
 }
 
-function CellsSection({
-  name,
-  title,
-  payload,
-  fallbackCount,
-}: SectionProps & { fallbackCount: number }) {
+function CellsSection({ name, title, payload }: SectionProps) {
   return (
     <div className="step1b-section">
       <div className="detector-head">
@@ -386,7 +379,7 @@ function CellsSection({
         <SetAge name={name} />
       </div>
       <div className="step1b-canvas">
-        <Cells payload={payload} fallbackCount={fallbackCount} prefix="step1b" />
+        <Cells payload={payload} fallbackCount={8} prefix="step1b" />
       </div>
     </div>
   );

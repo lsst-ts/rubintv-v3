@@ -376,12 +376,9 @@ h1, h2 {
 
 /* The date picker + prev/next steppers, hoisted from the table toolbar into the
    camera page's topbar so the selected day persists across the Table / Channels
-   tabs. It sits at the end of topbar-main — the flex:1 lead column takes the
-   free space and pushes it there — and, since topbar-main aligns its children to
-   flex-end, it lands in line with the tabs rather than up on the title. The
-   small bottom margin lifts it off the tabs' bottom border so the trigger sits
-   level with the tab labels. The stepper buttons need their own rule here because
-   the shared .tb-btn styles are scoped to .cam-toolbar. */
+   tabs. They sit in the title row, after the camera's name (see Layout.tsx).
+   The stepper buttons need their own rule here because the shared .tb-btn
+   styles are scoped to .cam-toolbar. */
 .topbar-datepicker {
   display: inline-flex; align-items: center; gap: 6px;
 }

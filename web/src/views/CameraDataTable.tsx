@@ -36,7 +36,7 @@ const ROW_PAD: Record<Density, string> = {
 // scrollKeyTarget).
 const ROW_EST: Record<Density, number> = { compact: 33, regular: 39 };
 
-export interface Column {
+interface Column {
   key: string;
   label: string;
 }

@@ -17,7 +17,7 @@ import { STALE } from "./queryClient";
 //               the view back.
 //   "valid"   — every param in the URL names a real thing.
 //   "missing" — a param names something the config doesn't have -> 404.
-export type RouteValidity = "pending" | "valid" | "missing";
+type RouteValidity = "pending" | "valid" | "missing";
 
 // A camera fetch that 404s means the camera doesn't exist; any other failure
 // (network, 500) is a transient error, not a missing route — those keep the

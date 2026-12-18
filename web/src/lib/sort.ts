@@ -11,7 +11,7 @@
 import type { Metadata } from "./types";
 import { inferType, SEQ_COL } from "./filters";
 
-export type SortDir = "asc" | "desc";
+type SortDir = "asc" | "desc";
 
 export interface SortState {
   col: string; // a metadata column name, or SEQ_COL for the seq number

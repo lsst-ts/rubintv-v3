@@ -134,7 +134,6 @@ def build_router(prefix: str) -> APIRouter:
         channel_name: str | None = None,
         date_str: str | None = None,
         seq_num: int | None = None,
-        ext: str | None = None,
         type: str | None = None,
         visit: str | None = None,
     ) -> RedirectResponse:
@@ -142,6 +141,7 @@ def build_router(prefix: str) -> APIRouter:
 
         Precedence matches the old handler: an explicit ``key`` wins, then the
         split ``channel_name/date_str/seq_num`` form, then ``type``/``visit``.
+        An old link's ``ext`` is not needed to find the page and is ignored.
         """
         try:
             if key is not None:
@@ -166,7 +166,7 @@ def build_router(prefix: str) -> APIRouter:
     # --- Fixed-shape sub-pages. Specific routes before generic ones. ---
 
     @router.get("/{location}/cluster-status")
-    async def legacy_cluster_status(location: str) -> RedirectResponse:
+    async def legacy_cluster_status() -> RedirectResponse:
         # Cluster status is deployment-wide in the new app; the per-location
         # segment is discarded.
         return to("/detectors")

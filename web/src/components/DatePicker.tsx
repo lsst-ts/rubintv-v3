@@ -70,7 +70,8 @@ interface MonthGridProps {
   selected: string;
   hasData: (k: string) => boolean;
   maxSeq: Record<string, number>;
-  // All Sky cameras have no per-seq table, so show only the has-data dot.
+  // False for a movie picker, whose nights have no seqs: a day with data
+  // shows only the has-data dot.
   showSeq: boolean;
   perDay: Record<string, string[]>;
   today: string;

@@ -7,12 +7,9 @@ type Schemas = components["schemas"];
 
 export type LocationSummary = Schemas["LocationSummary"];
 export type LocationOut = Schemas["LocationOut"];
-export type CameraSummary = Schemas["CameraSummary"];
-export type CameraGroupOut = Schemas["CameraGroupOut"];
 export type CameraOut = Schemas["CameraOut"];
 export type ChannelOut = Schemas["ChannelOut"];
 export type DatePayload = Schemas["DatePayload"];
-export type ExtInfoOut = Schemas["ExtInfoOut"];
 export type CalendarOut = Schemas["CalendarOut"];
 export type NightReportOut = Schemas["NightReportOut"];
 export type NightReportText = NightReportOut["text"][number];

@@ -2,7 +2,7 @@
 // the handlers match key presses against it, so the panel can't describe a
 // key that does something else.
 
-export interface Combo {
+interface Combo {
   // KeyboardEvent.key.
   key: string;
   // Must Shift be held (true), not held (false), or either (undefined)?
@@ -12,7 +12,7 @@ export interface Combo {
   meta?: boolean;
 }
 
-export interface Shortcut {
+interface Shortcut {
   // Alternatives: any one of them does it.
   combos: Combo[];
   does: string;
@@ -69,14 +69,14 @@ const DEFS = {
   },
 } satisfies Record<string, Shortcut>;
 
-export type ShortcutId = keyof typeof DEFS;
+type ShortcutId = keyof typeof DEFS;
 
 export const SHORTCUTS: Record<ShortcutId, Shortcut> = DEFS;
 
 // Where shortcuts apply, so the panel can lead with the ones this page has.
 export type Scope = "anywhere" | "days" | "table" | "channel";
 
-export interface ShortcutGroup {
+interface ShortcutGroup {
   scope: Scope;
   title: string;
   ids: ShortcutId[];
@@ -148,7 +148,7 @@ export function dialogOpen(): boolean {
   return document.querySelector('[role="dialog"]') !== null;
 }
 
-export const isMac = () =>
+const isMac = () =>
   /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 const KEY_NAMES: Record<string, string> = {
