@@ -52,6 +52,7 @@ share.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, TypedDict
 
@@ -71,7 +72,7 @@ from lsst.ts.rubintv.api.deps import (
     valid_date,
 )
 from lsst.ts.rubintv.config.models import Camera, Location
-from lsst.ts.rubintv.data.thumbs import IMAGE_EXTS, NotAnImage
+from lsst.ts.rubintv.data.thumbs import IMAGE_EXTS, MAX_SOURCE_BYTES, NotAnImage
 from lsst.ts.rubintv.logging import get_logger
 from lsst.ts.rubintv.middleware import ResponseAborted
 from lsst.ts.rubintv.s3.threads import ProxyThreads
@@ -86,8 +87,15 @@ log = get_logger(__name__)
 
 router = APIRouter()
 
-# Cache an hour, allow serving stale for a day while revalidating.
-_CACHE_CONTROL = "public, max-age=3600, stale-while-revalidate=86400"
+# Cache an hour, allow serving stale for a day while revalidating. Private:
+# the media sits behind the login, so only the browser of the user who asked
+# may keep it, never a cache shared between users.
+_CACHE_CONTROL = "private, max-age=3600, stale-while-revalidate=86400"
+
+# An extension that can go into a download's name as it is. A stored key is
+# whatever was uploaded: anything else in its extension (a quote, a
+# character outside Latin-1) would break the Content-Disposition header.
+_PLAIN_EXT = re.compile(r"[A-Za-z0-9]+")
 
 
 # The types a proxied object may be served as, by the stored key's
@@ -148,6 +156,11 @@ async def proxy_object(
     safe_segment(channel, field="channel")
     safe_segment(seq, field="seq")
     safe_segment(filename, field="filename")
+    # Configured channels only, as for thumbnails: a made-up name would
+    # otherwise be used as a prefix segment itself, and reach any object
+    # four levels deep under the camera and date.
+    if camera.channel(channel) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown channel: {channel}")
 
     prefix = _frame_prefix(camera, channel, date, seq)
     client: S3Client = state.s3.client_for(location.name)
@@ -183,8 +196,11 @@ async def proxy_object(
     # Build a stable download name so files saved by the browser identify
     # camera/channel/date/seq (e.g. allsky_stills_2026-05-28_000966.jpg).
     # The extension is the stored object's: the URL's only steers the lookup
-    # above, and the object found may be of another kind.
+    # above, and the object found may be of another kind. One that can't go
+    # into the header as it is becomes "bin".
     out_ext = _key_ext(key) or ext or "bin"
+    if not _PLAIN_EXT.fullmatch(out_ext):
+        out_ext = "bin"
     download_name = f"{camera.name}_{channel}_{date}_{seq}.{out_ext}"
     return _stream_object(
         threads,
@@ -240,7 +256,8 @@ async def proxy_thumbnail(
             lambda: _read_frame(client, location.bucket, prefix, key),
         )
     except NotAnImage as exc:
-        # The frame is there but won't decode here: send the browser to it.
+        # The frame is there but won't decode here, or is too large to try:
+        # send the browser to it.
         log.warning(
             "thumbs.unreadable", location=location.name, key=key, error=str(exc)
         )
@@ -636,6 +653,11 @@ def _read_frame(client: S3Client, bucket: str, prefix: str, key: str) -> bytes |
     ``None`` when neither is there. Unconditional GETs, so ``_get_object``
     can't answer with a 304 or 416 here. A read that fails is a 502 or 504,
     like the GET (see ``_s3_failed``).
+
+    Raises:
+        NotAnImage: The object is over ``MAX_SOURCE_BYTES``. It is for a
+            thumbnail that the whole frame is read into memory, and no
+            frame is that large: the body is left unread.
     """
     obj = _get_object(client, bucket, key, {})
     if obj is None:
@@ -648,6 +670,9 @@ def _read_frame(client: S3Client, bucket: str, prefix: str, key: str) -> bytes |
     assert not isinstance(obj, Response)
     body = obj["Body"]
     try:
+        size = obj.get("ContentLength", 0)
+        if size > MAX_SOURCE_BYTES:
+            raise NotAnImage(f"{size} bytes: over the {MAX_SOURCE_BYTES} limit")
         return body.read()
     except BotoCoreError as exc:
         raise _s3_failed(exc, "read", bucket, key) from exc

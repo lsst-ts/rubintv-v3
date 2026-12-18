@@ -31,10 +31,24 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 
 import uvicorn
 
 _LOG_LEVELS = ["critical", "error", "warning", "info", "debug", "trace"]
+# The stdlib's other names for two of them, which uvicorn doesn't know.
+_LOG_LEVEL_ALIASES = {"warn": "warning", "fatal": "critical"}
+
+# How long uvicorn waits at shutdown for requests in flight (a long download
+# to a slow client, say) before it cancels them. Under the pod's 30 s grace
+# period, so that the app's own cleanup still runs before the kill.
+_GRACEFUL_SHUTDOWN_SECONDS = 20
+
+
+def _level(name: str) -> str:
+    """A level as uvicorn spells it: lower case, an alias resolved."""
+    name = name.strip().lower()
+    return _LOG_LEVEL_ALIASES.get(name, name)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -43,6 +57,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "-l",
         "--log-level",
         default=None,
+        type=_level,
         choices=_LOG_LEVELS,
         help="uvicorn log level (default: info, or $RUBINTV_LOG_LEVEL).",
     )
@@ -66,14 +81,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # argparse never validates a default against choices, so an env-provided
     # level is applied (and checked) only when no -l flag was given —
     # otherwise a typo'd RUBINTV_LOG_LEVEL sails through and crashes deep
-    # inside uvicorn.run instead of erroring here with usage.
+    # inside uvicorn.run. A mistyped flag is a usage error; a mistyped
+    # variable is not, or the pod would restart for ever over the setting an
+    # operator reaches for when something is already wrong. It gets "info"
+    # and a line saying so (the app's own logging does the same, see
+    # ``configure_logging``).
     if args.log_level is None:
-        env_level = os.environ.get("RUBINTV_LOG_LEVEL", "info").lower()
+        asked = os.environ.get("RUBINTV_LOG_LEVEL", "info")
+        env_level = _level(asked)
         if env_level not in _LOG_LEVELS:
-            parser.error(
-                f"$RUBINTV_LOG_LEVEL: invalid level {env_level!r} "
-                f"(choose from {', '.join(_LOG_LEVELS)})"
+            print(
+                f"run_rubintv: $RUBINTV_LOG_LEVEL: unknown level {asked!r}, "
+                f"using 'info' (choose from {', '.join(_LOG_LEVELS)})",
+                file=sys.stderr,
             )
+            env_level = "info"
         args.log_level = env_level
     return args
 
@@ -88,6 +110,11 @@ def run_rubintv(
         host=host,
         port=port,
         log_level=log_level,
+        # One process, whatever WEB_CONCURRENCY says: the index, the pollers
+        # and the WebSocket registry live in it, and a second would be a
+        # second app with its own of each.
+        workers=1,
+        timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
     )
 
 

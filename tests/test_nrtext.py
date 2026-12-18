@@ -23,7 +23,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
+from lsst.ts.rubintv.data import nrtext
 from lsst.ts.rubintv.data.nrtext import parse_text_items
 
 NEW = "2026-04-10"  # on/after cutoff
@@ -58,6 +61,52 @@ def test_new_format_drops_invalid_item_but_keeps_rest() -> None:
     ]
     items = parse_text_items(raw, day_obs=NEW, source=_src(NEW))
     assert [i.title for i in items] == ["ok"]
+
+
+def test_keyvalues_with_a_number_or_null_keeps_the_section() -> None:
+    # One value that isn't a string used to fail the whole item, and the
+    # section vanished from the page. Scalars are shown as JSON spells them;
+    # a null is an empty value, so its key still shows.
+    content = {"seeing": 0.8, "visits": 412, "closed": False, "note": None, "s": "x"}
+    shown = {"seeing": "0.8", "visits": "412", "closed": "false", "note": "", "s": "x"}
+    new = [{"type": "keyvalues", "title": "Conditions", "content": content}]
+    items = parse_text_items(new, day_obs=NEW, source=_src(NEW))
+    assert [i.title for i in items] == ["Conditions"]
+    assert items[0].content == shown
+    # The old format's sections pass through the same model.
+    items = parse_text_items({"Conditions": content}, day_obs=OLD, source=_src(OLD))
+    assert [i.title for i in items] == ["Conditions"]
+    assert items[0].content == shown
+
+
+def test_keyvalues_with_a_nested_value_is_still_dropped() -> None:
+    # A list or an object has no one string to show for it.
+    for nested in ([1, 2], {"a": 1}):
+        raw = [{"type": "keyvalues", "title": "K", "content": {"k": nested}}]
+        assert parse_text_items(raw, day_obs=NEW, source=_src(NEW)) == []
+
+
+def test_new_format_links_may_call_their_text_label() -> None:
+    # The old format (and the app before this one) names it "label"; a
+    # writer that moved to the new format and kept the name loses no links.
+    raw = [
+        {
+            "type": "links",
+            "title": "L",
+            "content": [
+                {"label": "Logbook", "url": "https://x/log"},
+                {"text": "Plan", "label": "ignored", "url": "https://x/plan"},
+            ],
+        },
+    ]
+    items = parse_text_items(raw, day_obs=NEW, source=_src(NEW))
+    assert len(items) == 1
+    links = items[0]
+    assert isinstance(links, nrtext.LinksText)
+    assert [link.text for link in links.content] == ["Logbook", "Plan"]
+    # Neither name: still not a link.
+    raw = [{"type": "links", "title": "L", "content": [{"url": "https://x/log"}]}]
+    assert parse_text_items(raw, day_obs=NEW, source=_src(NEW)) == []
 
 
 def test_old_format_infers_types_by_value_shape() -> None:
@@ -199,6 +248,28 @@ def test_shape_date_mismatch_still_parses() -> None:
     assert items2[0].content == "v"
 
 
+def test_shape_date_mismatch_is_not_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The old (object) format is what is written today, so every current
+    # report is "mismatched": at warning level that was a line per text file
+    # per fetch, burying the warnings that mean something.
+    logged: list[tuple[str, str]] = []
+
+    class Recorder:
+        def __getattr__(self, level: str) -> Any:
+            return lambda event, **_fields: logged.append((level, event))
+
+    monkeypatch.setattr(nrtext, "log", Recorder())
+    parse_text_items({"text_010": "v"}, day_obs=NEW, source=_src(NEW))
+    parse_text_items(
+        [{"type": "multiline", "title": "M", "content": "text"}],
+        day_obs=OLD,
+        source=_src(OLD),
+    )
+    assert logged == [("debug", "nr_text.shape_date_mismatch")] * 2
+
+
 def test_links_reject_protocol_relative_urls() -> None:
     # "//host/path" passes the "/" prefix check textually but browsers
     # resolve it to an *external* origin — it must not pass as site-relative.
@@ -207,6 +278,34 @@ def test_links_reject_protocol_relative_urls() -> None:
             "type": "links",
             "title": "L",
             "content": [{"text": "x", "url": "//evil.example/login"}],
+        },
+    ]
+    assert parse_text_items(raw, day_obs=NEW, source=_src(NEW)) == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/\\evil.example/login",
+        "\\/evil.example/login",
+        "/\t/evil.example/login",
+        "/\n/evil.example/login",
+        "/\r/evil.example/login",
+        "https:\\\\evil.example/login",
+        "/rubintv/local\x00/lsstcam",
+        "/rubintv/local\x7f/lsstcam",
+    ],
+)
+def test_links_reject_urls_a_browser_would_read_as_another_site(url: str) -> None:
+    # A browser takes a backslash for a slash and drops tabs and newlines
+    # before resolving, so each of the first five is "//evil.example/login"
+    # to it though none starts with "//". No real link holds a backslash or
+    # a control character, so any is refused.
+    raw = [
+        {
+            "type": "links",
+            "title": "L",
+            "content": [{"text": "x", "url": url}],
         },
     ]
     assert parse_text_items(raw, day_obs=NEW, source=_src(NEW)) == []

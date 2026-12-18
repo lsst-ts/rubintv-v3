@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import struct
 import threading
 from collections.abc import Iterator
 from typing import Any
@@ -35,6 +36,7 @@ from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
 from fastapi.testclient import TestClient
 from lsst.ts.rubintv.app import create_app
 from lsst.ts.rubintv.config.settings import Settings
+from lsst.ts.rubintv.data import thumbs
 from lsst.ts.rubintv.data.thumbs import NotAnImage, ThumbnailCache, shrink
 from PIL import Image
 
@@ -100,6 +102,43 @@ def test_shrink_converts_a_greyscale_frame() -> None:
 def test_shrink_refuses_what_isnt_an_image() -> None:
     with pytest.raises(NotAnImage):
         shrink(b"not an image")
+
+
+def test_shrink_scales_a_16_bit_frame_to_8_bits() -> None:
+    # Left half mid-grey, right half nearly black, as 16-bit values. A
+    # straight conversion clips everything above 255, and both came out
+    # white.
+    row = struct.pack("<800H", *([32768] * 400 + [2560] * 400))
+    img = Image.frombytes("I;16", (800, 600), row * 600)
+    thumb = decode(shrink(encode(img)))
+    assert thumb.mode == "RGB"
+    left = thumb.getpixel((100, 200))
+    right = thumb.getpixel((500, 200))
+    assert all(120 <= c <= 136 for c in left)  # type: ignore[union-attr]
+    assert all(c <= 20 for c in right)  # type: ignore[union-attr]
+
+
+def test_shrink_refuses_a_frame_with_too_many_pixels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The file is small; it is the decoded size that costs memory.
+    src = encode(Image.new("1", (300, 200)))
+    monkeypatch.setattr(thumbs, "MAX_PIXELS", 300 * 200 - 1)
+    with pytest.raises(NotAnImage, match="300x200 is over 59999 pixels"):
+        shrink(src)
+    monkeypatch.setattr(thumbs, "MAX_PIXELS", 300 * 200)
+    assert decode(shrink(src)).size == (300, 200)
+
+
+def test_shrink_takes_pillows_own_size_limit_as_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Pillow refuses outright an image of over twice its own limit, with an
+    # error of its own. No thumbnail, like any frame it can't read.
+    src = encode(Image.new("1", (300, 200)))
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
+    with pytest.raises(NotAnImage, match="decompression bomb"):
+        shrink(src)
 
 
 # --- ThumbnailCache -------------------------------------------------------
@@ -189,6 +228,85 @@ async def test_an_unreadable_frame_raises() -> None:
     cache = ThumbnailCache()
     with pytest.raises(NotAnImage):
         await cache.get(CHANNEL, (DATE, "000001"), Bucket(data=b"x").fetch)
+    cache.close()
+
+
+class Clock:
+    """A clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def unreadable(cache: ThumbnailCache, seq: str, bucket: Bucket) -> str:
+    """Ask for a frame that must fail, and return why it did."""
+    with pytest.raises(NotAnImage) as failure:
+        await cache.get(CHANNEL, (DATE, seq), bucket.fetch)
+    return str(failure.value)
+
+
+async def test_an_unreadable_frame_is_not_fetched_again_for_a_while() -> None:
+    # Each card showing the frame asks for its thumbnail. Without a memory
+    # of the failure every one of them downloaded the whole frame again.
+    clock = Clock()
+    cache, bucket = ThumbnailCache(clock=clock), Bucket(data=b"x")
+    why = await unreadable(cache, "000001", bucket)
+    clock.now += thumbs.UNREADABLE_SECONDS - 1
+    assert await unreadable(cache, "000001", bucket) == why
+    assert bucket.calls == 1
+    # Another frame of the channel is not held against it.
+    bucket.data = PNG
+    assert await cache.get(CHANNEL, (DATE, "000002"), bucket.fetch) is not None
+    assert bucket.calls == 2
+    # Once the time is up the frame is tried again: it may have been
+    # uploaded afresh.
+    clock.now += 1
+    thumb = await cache.get(CHANNEL, (DATE, "000001"), bucket.fetch)
+    assert thumb is not None and thumb.frame == (DATE, "000001")
+    assert bucket.calls == 3
+    cache.close()
+
+
+async def test_a_fetch_that_refuses_the_frame_is_remembered_too() -> None:
+    # The fetch itself says "not an image" for an object too large to read.
+    cache = ThumbnailCache(clock=Clock())
+    calls = 0
+
+    def fetch() -> bytes:
+        nonlocal calls
+        calls += 1
+        raise NotAnImage("too large")
+
+    for _ in range(2):
+        with pytest.raises(NotAnImage, match="too large"):
+            await cache.get(CHANNEL, (DATE, "000001"), fetch)
+    assert calls == 1
+    cache.close()
+
+
+async def test_the_memory_of_unreadable_frames_is_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(thumbs, "MAX_UNREADABLE", 2)
+    clock = Clock()
+    cache, bucket = ThumbnailCache(clock=clock), Bucket(data=b"x")
+    for seq in ("000001", "000002", "000003"):
+        await unreadable(cache, seq, bucket)
+    assert bucket.calls == 3
+    # The two newest are remembered; the oldest made room and is fetched
+    # again (which in turn drops 000002).
+    await unreadable(cache, "000003", bucket)
+    assert bucket.calls == 3
+    await unreadable(cache, "000001", bucket)
+    assert bucket.calls == 4
+    # A note past its time is dropped when the next is made, whether or not
+    # its frame is asked for again.
+    clock.now += thumbs.UNREADABLE_SECONDS
+    await unreadable(cache, "000004", bucket)
+    assert list(cache._unreadable) == [(CHANNEL, (DATE, "000004"))]
     cache.close()
 
 
@@ -331,6 +449,27 @@ def test_thumbnail_sends_the_browser_to_a_frame_it_cant_read(
     followed = client.get(thumb_url("000003"))
     assert followed.status_code == 200
     assert followed.content == b"x"  # the full frame, from the proxy
+
+
+def test_thumbnail_is_not_made_from_an_object_too_large_to_be_a_frame(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The whole object would be read into memory to find out what it is.
+    # Its declared length settles it first: the body is never read, and the
+    # browser is sent to the frame itself, as for one that won't decode.
+    import lsst.ts.rubintv.api.proxy as proxy
+    from botocore.response import StreamingBody
+
+    def read(*_a: Any, **_k: Any) -> bytes:
+        raise AssertionError("the body was read")
+
+    monkeypatch.setattr(proxy, "MAX_SOURCE_BYTES", 100)
+    monkeypatch.setattr(StreamingBody, "read", read)
+    # By its conventional key, and found by listing.
+    for seq, filename in (("000001", "image.png"), ("000002", "image.jpg")):
+        resp = client.get(thumb_url(seq, filename), follow_redirects=False)
+        assert resp.status_code == 307
+        assert resp.headers["Location"] == f"../{filename}"
 
 
 def test_thumbnail_answers_an_s3_failure_as_a_gateway_error(

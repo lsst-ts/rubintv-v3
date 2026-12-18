@@ -30,6 +30,7 @@ from typing import Any
 
 import boto3
 import pytest
+import structlog
 from fastapi import WebSocketDisconnect
 from lsst.ts.rubintv.app import create_app
 from lsst.ts.rubintv.config.settings import Settings
@@ -215,6 +216,37 @@ def test_refused_worker_is_logged_with_its_user(
                 "user": "someone",
             },
         )
+    ]
+
+
+def test_lines_logged_for_a_browser_carry_its_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The login the ingress passes on is bound for as long as the browser's
+    # socket is served, so the relay's lines about it say whose it is.
+    seen: list[tuple[str, object]] = []
+
+    class Recorder:
+        def __getattr__(self, level: str) -> Any:
+            def record(event: str, **_fields: object) -> None:
+                bound = structlog.contextvars.get_contextvars()
+                seen.append((event, bound.get("user", "not bound")))
+
+            return record
+
+    monkeypatch.setattr(ddv_mod, "log", Recorder())
+    with run_app() as app:
+        headers = {"X-Auth-Request-User": "merlin"}
+        with app.websocket_connect(CLIENT_WS, headers=headers) as client:
+            client.send_text("a job")
+        with app.websocket_connect(CLIENT_WS):
+            pass
+    assert seen == [
+        ("ddv.client.connected", "merlin"),
+        ("ddv.job.queued", "merlin"),
+        ("ddv.client.disconnected", "merlin"),
+        ("ddv.client.connected", None),
+        ("ddv.client.disconnected", None),
     ]
 
 

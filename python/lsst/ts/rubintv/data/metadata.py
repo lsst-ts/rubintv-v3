@@ -63,10 +63,10 @@ _Key = tuple[str, str, str]
 # resident cost is about 2.5 times this.
 _MAX_BYTES = 256 * 1024 * 1024
 
-# Ceiling on concurrent S3 fetches. Each holds a default-executor thread for
-# its whole transfer, and that executor is shared with the live pollers'
-# scan calls: unbounded, a crowd of dates on a slow endpoint could occupy
-# every thread and starve the 1s poll loop.
+# Ceiling on one location's concurrent S3 fetches. Each holds a
+# default-executor thread for its whole transfer, and that executor is
+# shared with the live pollers' scan calls: unbounded, a crowd of dates on a
+# slow endpoint could occupy every thread and starve the 1s poll loop.
 _FETCH_MAX_CONCURRENCY = 4
 
 # A file this large is read as several ranges at once. One connection to
@@ -178,7 +178,11 @@ class MetadataCache:
         self._entries: OrderedDict[_Key, MetadataDoc] = OrderedDict()
         self._bytes = 0
         self._inflight: dict[_Key, asyncio.Task[MetadataDoc]] = {}
-        self._fetch_sem = asyncio.Semaphore(_FETCH_MAX_CONCURRENCY)
+        # One per location, made when first needed. Every read passes
+        # through it, a cached night's too (for its HEAD), so with one
+        # between them a location whose endpoint hung held up the metadata
+        # of all the others.
+        self._fetch_sems: dict[str, asyncio.Semaphore] = {}
         # Each cached version's whole() gzipped, once someone has asked for
         # it; dropped with the version.
         self._gzipped: dict[_Key, tuple[MetadataDoc, asyncio.Future[bytes]]] = {}
@@ -242,7 +246,7 @@ class MetadataCache:
         location, camera, date = key
         cached = self._entries.get(key)
         try:
-            async with self._fetch_sem:
+            async with self._fetch_sem(location):
                 doc = await asyncio.to_thread(self._fetch, key, cached)
         except _NoObject:
             # Serve a cached copy if we have one, else nothing.
@@ -266,6 +270,14 @@ class MetadataCache:
         # have been dropped for another date while we asked.
         self._store(key, doc)
         return doc
+
+    def _fetch_sem(self, location: str) -> asyncio.Semaphore:
+        """The limit on ``location``'s fetches under way at once."""
+        sem = self._fetch_sems.get(location)
+        if sem is None:
+            sem = asyncio.Semaphore(_FETCH_MAX_CONCURRENCY)
+            self._fetch_sems[location] = sem
+        return sem
 
     def _store(self, key: _Key, doc: MetadataDoc) -> None:
         """Cache a version, dropping the least recently read past the cap."""

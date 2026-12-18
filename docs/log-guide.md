@@ -193,8 +193,10 @@ Grouped by area. Where an event is logged at two levels, both are given.
 | `startup.complete` | info | Startup finished; the polls are running. |
 | `shutdown.begin` | info | The app is shutting down. |
 | `shutdown.complete` | info | Shutdown finished; the cache was written. |
+| `shutdown.step.failed` | error | One step of the shutdown (`step`: `redis`, `websocket`, `polls`, `cache`, `thumbnails`, `metadata` or `s3`) raised; the traceback is in `exception`. The steps after it still ran. If the step was `cache`, the cache on disk is as the last scan left it. |
 | `logging.level.unknown` | warning | `RUBINTV_LOG_LEVEL` isn't a level name; logging at `INFO` instead. |
 | `http.request` | info / debug | One HTTP request: `method`, `path`, `status`, `duration_ms` (to the response headers) and `bytes` (before compression, except for a whole metadata document from `/metadata/{date}/changes`, which is kept compressed), and who sent it: `client` (the peer: in the cluster, the ingress or an in-cluster caller), `forwarded_for` (the `X-Forwarded-For` header, `null` without one) and `user_agent`. The access log; uvicorn's own is switched off. `debug` for routine traffic that succeeded: the kubelet's probes (user agent `kube-probe/`) and `/api/health/status`, which each open camera page polls every 5 s. Anything else, and any response of 400 or above, is `info`. A request that ended in an error no handler caught is logged with `status` 500, `bytes` `null` and `error`, the exception's type; uvicorn's plain-text traceback follows it. |
+| `http.request.unhandled` | error | A request (`method`, `path`) raised an exception no handler caught, and was answered 500. The traceback is in `exception`, and the line carries the `request_id` the user was sent in the reply's `X-Request-ID` header. It follows the request's `http.request` line; uvicorn then logs the same traceback again in plain text, without the id. |
 | `http.cross_site_refused` | warning | A request was refused (HTTP 403) because a browser sent it for a page on another origin: a post, or a WebSocket handshake (`kind` is `http` or `websocket`). `origin` is the page's origin, `path` what it asked for, `method` the HTTP method (`null` for a WebSocket) and `user` the logged-in user whose browser sent it. A stray one is another site's page at work in that user's browser; the app's own pages being refused, all with the app's address as `origin`, means a proxy is rewriting `Host`: see `RUBINTV_TRUSTED_ORIGINS` in the operator guide. |
 
 ### S3 clients
@@ -283,7 +285,7 @@ unreadable", "Cache not writable", "Cache not responding").
 | Event | Level | Meaning |
 |---|---|---|
 | `cache.loaded` | info | A warm start: `location_cameras` and `date_slices` read from the cache. |
-| `cache.disabled` | info / warning | No cache, so every start is cold. A `warning` (with the `error`) means the directory couldn't be created; an `info` line follows it, and is the only line when no directory is configured. |
+| `cache.disabled` | info / warning | No cache, so every start is cold. A `warning` (with the `error`) means the directory couldn't be created; an `info` line follows it, and is the only line when no directory is configured. The `info` line's `reason` says which of the two it was. |
 | `cache.load.skip` | warning | A cache file couldn't be read and was skipped; its dates come from the next listing. |
 | `cache.load.unconfigured` | info | At startup, `slices` in the cache belong to `cameras` (each `location/camera`) the config no longer has, and weren't loaded. The files stay on the volume. |
 | `cache.load.empty` | info | At startup, `slices` in the cache held nothing (an older version could write one) and weren't loaded, so their dates aren't on the calendar. The files stay on the volume. |
@@ -315,16 +317,17 @@ unreadable", "Cache not writable", "Cache not responding").
 | `proxy.stream.broken` | warning | A download broke mid-way and couldn't be resumed (too many retries, or the object changed since it began); the browser's download is cut short. |
 | `thumbs.built` | info | A card's thumbnail was made from a frame (`location`, `camera`, `channel`, `date`, `seq`): `bytes` shrunk to `thumb_bytes`, taking `fetch_ms` to get from S3 and `shrink_ms` to resize. Once per frame; later requests are served from memory. |
 | `thumbs.miss` | info | A thumbnail was asked for a frame that isn't in the bucket under `prefix`; answered 404. |
-| `thumbs.unreadable` | warning | A frame (`key`) couldn't be decoded to make a thumbnail (`error`); the browser is redirected to the full-size frame. |
+| `thumbs.unreadable` | warning | A frame (`key`) couldn't be decoded to make a thumbnail, or is larger (in bytes or in pixels) than a thumbnail is made from (`error`); the browser is redirected to the full-size frame. The frame isn't fetched again for five minutes, though each request for its thumbnail in that time still logs this. |
 
 ### WebSocket
 
 | Event | Level | Meaning |
 |---|---|---|
-| `ws.connect` | info | A browser connected; `total` connections. |
-| `ws.disconnect` | info | A browser disconnected; `total`, and the connection's `frames_sent` and `bytes_sent`. |
-| `ws.client.slow` | warning | A browser's send queue was full (`queued` messages) when one of `type` was to be added: a client that has stalled or gone without closing. Its connection is closed with code 1013, so a page still there reconnects and fetches everything again. |
+| `ws.connect` | info | A browser connected; `total` connections, and the `user` whose browser it is (the login the ingress passes on; `null` without one). `conn` identifies the connection on its later lines. |
+| `ws.disconnect` | info | A browser disconnected; `total`, the connection's `user`, and its `frames_sent` and `bytes_sent`. |
+| `ws.client.slow` | warning | A browser's (`user`) send queue was full (`queued` messages) when one of `type` was to be added: a client that has stalled or gone without closing. Its connection is closed with code 1013, so a page still there reconnects and fetches everything again. |
 | `ws.pump.fan_out.error` | error | A change couldn't be sent to subscribers; the pump carries on with the next. |
+| `background.task.exited` | error | A task meant to run for the life of the process (`task`) has ended, though nothing stopped it: `error` and the traceback say what it raised (`error` is `null` if it simply returned). For `ws-bus-pump`, no page is sent another live update until the pod is restarted. |
 | `ws.frame.recv` | debug | A request from a browser: `subscribe` or `unsubscribe`. |
 | `ws.frame.sent` | debug | A frame sent: `type`, `bytes`. A connection with nothing else to carry is sent a `heartbeat` every 20 s, which is how a page tells a quiet night from a dead socket. |
 | `bus.subscriber.slow` | warning | An internal subscriber's queue was full, so a change was dropped for it. |
@@ -385,7 +388,7 @@ Each logs the authenticated `user` (`admin.denied`: whoever asked).
 |---|---|---|
 | `nightreport.fetch.skip` | warning | A night-report text file (`key`) couldn't be read or parsed and was left out. |
 | `nr_text.invalid_item` | warning | A text item failed validation and was left out; `errors` says why. |
-| `nr_text.shape_date_mismatch` | warning | A report's file is in the old (object) or new (list) format but its date says it should be the other; it's read anyway. |
+| `nr_text.shape_date_mismatch` | debug | A report's file is in the old (object) or new (list) format but its date says it should be the other; it's read anyway. Every report written today is one of these (the old format is still what is written), so it is not a warning. |
 | `nr_text.skip_old_item` | warning | An old-format item of a kind that can't be converted was left out. |
 | `nr_text.unsupported_top_level` | warning | A report file is neither a list nor an object (`kind`), so it has no items. |
 
@@ -412,12 +415,10 @@ worker pod.
 | `ddv.worker.refused` | warning | A worker connection was refused (HTTP 403) because it came through a proxy; `headers` lists the proxy headers found and `user` is the login, if any. Workers must connect to the Service directly. |
 | `ddv.worker.lost_job` | warning | A worker disconnected mid-job; that job is lost. |
 | `ddv.worker.send_failed` | warning | A job couldn't be sent to a worker, which has gone. The job goes back to the head of the queue. |
-| `ddv.client.connected` | info | A browser connected. |
+| `ddv.client.connected` | info | A browser connected. This and every line logged while serving that browser carry its `user` (the login the ingress passes on; `null` without one). |
 | `ddv.client.disconnected` | info | A browser disconnected; its queued jobs are dropped. |
 | `ddv.client.send_failed` | info | A result couldn't be sent because the browser had left. |
 | `ddv.job.queued` | info | No worker was free, so a job was queued (`depth`). |
 | `ddv.job.started` | info | A job was sent to a worker. |
 | `ddv.job.unclaimed` | info | A result arrived for a browser that had gone. |
 | `ddv.job.dropped` | warning | The queue was full (512 jobs, or 32 MiB of them), so a job was dropped: the oldest one of the browser (`client_id`) with the most waiting. `depth` and `bytes` are what the queue holds afterwards. |
-</content>
-</invoke>

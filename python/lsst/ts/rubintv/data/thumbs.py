@@ -32,6 +32,11 @@ cache holds at most one thumbnail per configured channel. Builds are
 shared: concurrent requests for one frame wait on one fetch and one
 resize. They run on this module's own threads, so a burst of cold
 previews can't take the worker threads FastAPI and the poller use.
+
+A frame is whatever was uploaded, so what a build will take on is
+limited: a source over ``MAX_SOURCE_BYTES`` or ``MAX_PIXELS`` gets no
+thumbnail, and a frame that couldn't be shrunk is remembered for
+``UNREADABLE_SECONDS`` so each view of it isn't another download.
 """
 
 from __future__ import annotations
@@ -61,6 +66,24 @@ IMAGE_EXTS = frozenset({"jpg", "jpeg", "png", "gif", "webp"})
 refused before it's downloaded: it can't be decoded here, and fetching a
 whole movie to find that out would be the expensive part."""
 
+MAX_PIXELS = 50_000_000
+"""The most pixels a source frame may have. Real frames run to about 9
+million; decoding costs memory by the pixel, whatever the file's size, and
+a small file can declare a huge image."""
+
+MAX_SOURCE_BYTES = 32 * 1024 * 1024
+"""The largest source object fetched to make a thumbnail of. Real frames
+run to about 2 MB; the whole object is held in memory while it waits to be
+shrunk."""
+
+UNREADABLE_SECONDS = 300.0
+"""How long a frame that couldn't be shrunk is remembered as such. Short,
+so a frame uploaded again in a readable form gets its thumbnail soon."""
+
+MAX_UNREADABLE = 256
+"""How many unreadable frames are remembered at once; the oldest goes
+first."""
+
 Channel = tuple[str, str, str]
 """``(location, camera, channel)``."""
 
@@ -87,16 +110,28 @@ def shrink(data: bytes, box: int = BOX, quality: int = QUALITY) -> bytes:
     Palette and 1-bit images are expanded first so they're resampled by
     colour rather than by palette index. JPEG has no alpha, so transparent
     pixels are laid over white. A JPEG source is decoded at reduced scale
-    (``thumbnail`` drafts it), the main saving on the largest frames.
+    (``thumbnail`` drafts it), the main saving on the largest frames. A
+    16-bit greyscale image is scaled to 8 bits (a straight conversion clips
+    every value above 255 to white).
 
     Raises:
-        NotAnImage: Pillow couldn't read or convert ``data``.
+        NotAnImage: Pillow couldn't read or convert ``data``, or the image
+            has more than ``MAX_PIXELS`` pixels.
     """
     try:
+        # Opening reads the header only, so the size is known before any
+        # pixel is decoded. (Pillow's own limit, far higher, raises here
+        # too, and is caught below like any other failure.)
         with Image.open(io.BytesIO(data)) as src:
+            if src.width * src.height > MAX_PIXELS:
+                raise NotAnImage(
+                    f"{src.width}x{src.height} is over {MAX_PIXELS} pixels"
+                )
             img: Image.Image = src
             if img.mode in ("P", "1"):
                 img = img.convert("RGBA")
+            elif img.mode.startswith("I"):
+                img = img.convert("I").point(lambda v: v * (1 / 256)).convert("L")
             img.thumbnail((box, box))
             if "A" in img.getbands():
                 rgba = img.convert("RGBA")
@@ -107,6 +142,8 @@ def shrink(data: bytes, box: int = BOX, quality: int = QUALITY) -> bytes:
             out = io.BytesIO()
             img.save(out, "JPEG", quality=quality)
             return out.getvalue()
+    except NotAnImage:
+        raise
     except Exception as exc:  # noqa: BLE001 - any decode failure: no thumb
         raise NotAnImage(str(exc)) from exc
 
@@ -119,9 +156,16 @@ class ThumbnailCache:
             on S3, so several run at once.
         resizers: How many shrinks may run at once. Each is CPU-bound and
             holds a decoded frame (up to ~25 MB), so fewer.
+        clock: The time in seconds, for forgetting unreadable frames.
     """
 
-    def __init__(self, *, workers: int = 8, resizers: int = 2) -> None:
+    def __init__(
+        self,
+        *,
+        workers: int = 8,
+        resizers: int = 2,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._executor = ThreadPoolExecutor(
             max_workers=workers, thread_name_prefix="thumbs"
         )
@@ -130,6 +174,9 @@ class ThumbnailCache:
         self._building: dict[
             tuple[Channel, Frame], asyncio.Future[Thumbnail | None]
         ] = {}
+        self._clock = clock
+        # Frames that couldn't be shrunk: why, and until when to believe it.
+        self._unreadable: dict[tuple[Channel, Frame], tuple[float, str]] = {}
 
     async def get(
         self,
@@ -143,12 +190,19 @@ class ThumbnailCache:
         bytes, or ``None`` if it isn't in the bucket (then so is this).
 
         Raises:
-            NotAnImage: The frame couldn't be decoded.
+            NotAnImage: The frame couldn't be decoded, now or when it was
+                tried within the last ``UNREADABLE_SECONDS``.
         """
         held = self._newest.get(channel)
         if held is not None and held.frame == frame:
             return held
         key = (channel, frame)
+        failed = self._unreadable.get(key)
+        if failed is not None:
+            until, why = failed
+            if self._clock() < until:
+                raise NotAnImage(why)
+            del self._unreadable[key]
         build = self._building.get(key)
         if build is None:
             build = asyncio.ensure_future(self._build(channel, frame, fetch))
@@ -167,13 +221,17 @@ class ThumbnailCache:
     ) -> Thumbnail | None:
         loop = asyncio.get_running_loop()
         start = time.perf_counter()
-        data = await loop.run_in_executor(self._executor, fetch)
-        if data is None:
-            return None
-        fetched = time.perf_counter()
-        async with self._resizers:
-            shrinking = time.perf_counter()
-            jpeg = await loop.run_in_executor(self._executor, shrink, data)
+        try:
+            data = await loop.run_in_executor(self._executor, fetch)
+            if data is None:
+                return None
+            fetched = time.perf_counter()
+            async with self._resizers:
+                shrinking = time.perf_counter()
+                jpeg = await loop.run_in_executor(self._executor, shrink, data)
+        except NotAnImage as exc:
+            self._remember_unreadable((channel, frame), str(exc))
+            raise
         done = time.perf_counter()
         thumb = Thumbnail(
             frame, jpeg, f'"{hashlib.blake2b(jpeg, digest_size=8).hexdigest()}"'
@@ -197,6 +255,17 @@ class ThumbnailCache:
             shrink_ms=round((done - shrinking) * 1000),
         )
         return thumb
+
+    def _remember_unreadable(self, key: tuple[Channel, Frame], why: str) -> None:
+        """Note that ``key`` couldn't be shrunk, dropping notes past their
+        time and, beyond ``MAX_UNREADABLE``, the oldest."""
+        now = self._clock()
+        for old, (until, _) in list(self._unreadable.items()):
+            if until <= now:
+                del self._unreadable[old]
+        while len(self._unreadable) >= MAX_UNREADABLE:
+            del self._unreadable[next(iter(self._unreadable))]
+        self._unreadable[key] = (now + UNREADABLE_SECONDS, why)
 
     def close(self) -> None:
         """Cancel builds in progress and stop the threads.

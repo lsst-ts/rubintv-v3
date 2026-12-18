@@ -686,6 +686,7 @@ def test_the_reserved_names_cover_the_apps_own_paths() -> None:
         RESERVED_CHANNEL_NAMES,
         RESERVED_LOCATION_NAMES,
     )
+    from lsst.ts.rubintv.spa import BACKEND_MOUNTS
 
     root = Path(__file__).resolve().parents[1]
     package = root / "python" / "lsst" / "ts" / "rubintv"
@@ -703,10 +704,8 @@ def test_the_reserved_names_cover_the_apps_own_paths() -> None:
     legacy = (package / "legacy_redirects.py").read_text()
     for path in re.findall(r'@router\.get\("([^"]+)"\)', legacy):
         note(path)
-    spa = (package / "spa.py").read_text()
-    mounts = re.search(r"full_path\.startswith\(\(([^)]*)\)\)", spa)
-    assert mounts is not None
-    fixed[0] |= {word.strip("/") for word in re.findall(r'"([^"]+)"', mounts[1])}
+    assert BACKEND_MOUNTS
+    fixed[0] |= BACKEND_MOUNTS
     fixed[0].add("assets")
 
     assert fixed[0] and fixed[2]

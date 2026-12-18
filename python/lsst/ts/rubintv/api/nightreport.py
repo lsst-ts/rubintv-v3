@@ -31,8 +31,6 @@ each plot carries a ``version`` so a page can tell which ones to load again.
 
 from __future__ import annotations
 
-import asyncio
-
 from fastapi import APIRouter, Depends
 from lsst.ts.rubintv.api.deps import get_app_state, get_camera, get_location, valid_date
 from lsst.ts.rubintv.config.models import Camera, Location
@@ -87,7 +85,12 @@ async def get_night_report(
     etags = dict(idx.night_report_etags) if idx else {}
     if not keys:
         return NightReportOut(date=date, exists=False, text=[], plots=[])
-    report = await asyncio.to_thread(state.nightreport.fetch, location.name, keys)
+    # A blocking S3 read for each text file, on the location's own threads
+    # like the media proxy's: however many reports are asked of an endpoint
+    # that has hung, only that location's allowance of threads waits on it.
+    report = await state.proxy_threads.run(
+        location.name, state.nightreport.fetch, location.name, keys
+    )
     return NightReportOut(
         date=date,
         exists=True,

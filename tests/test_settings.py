@@ -162,6 +162,73 @@ def test_path_prefix_is_normalised(raw: str, expected: str) -> None:
     assert Settings(site="test", path_prefix=raw).path_prefix == expected
 
 
+def test_path_prefix_falls_back_to_the_charts_safir_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Phalanx chart injects SAFIR_PATH_PREFIX (the ingress path, which
+    # the previous app read). A deployment that sets only that, summit dev
+    # at /rubintv-dev for one, was served at the default /rubintv, where
+    # its ingress sends nothing.
+    monkeypatch.delenv("RUBINTV_PATH_PREFIX", raising=False)
+    assert Settings(_env_file=None, site="test").path_prefix == "/rubintv"
+    monkeypatch.setenv("SAFIR_PATH_PREFIX", "/rubintv-dev/")
+    assert Settings(_env_file=None, site="test").path_prefix == "/rubintv-dev"
+    # A value passed in (as tests do) is not overridden by the environment.
+    passed = Settings(_env_file=None, site="test", path_prefix="/given")
+    assert passed.path_prefix == "/given"
+
+
+@pytest.mark.parametrize(("own", "expected"), [("/own", "/own"), ("", "")])
+def test_the_apps_own_path_prefix_beats_the_safir_name(
+    monkeypatch: pytest.MonkeyPatch, own: str, expected: str
+) -> None:
+    # Empty included: it means "serve at the root", not "unset".
+    monkeypatch.setenv("SAFIR_PATH_PREFIX", "/rubintv-dev")
+    monkeypatch.setenv("RUBINTV_PATH_PREFIX", own)
+    assert Settings(_env_file=None, site="test").path_prefix == expected
+
+
+@pytest.mark.parametrize("empty", ["", "  "])
+def test_an_empty_cache_dir_means_no_cache(
+    monkeypatch: pytest.MonkeyPatch, empty: str
+) -> None:
+    # As a path "" is ".", so the cache was written into the directory the
+    # process happened to start in.
+    monkeypatch.setenv("RUBINTV_CACHE_DIR", empty)
+    assert Settings(_env_file=None, site="test").cache_dir is None
+    monkeypatch.setenv("RUBINTV_CACHE_DIR", "/scratch/v3")
+    assert Settings(_env_file=None, site="test").cache_dir == Path("/scratch/v3")
+    assert Settings(_env_file=None, site="test", cache_dir=None).cache_dir is None
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "accepted"),
+    [
+        # The current-day poll has no "off": zero would be a loop that lists
+        # S3 without pause.
+        ("RUBINTV_POLL_INTERVAL_SECONDS", "0", False),
+        ("RUBINTV_POLL_INTERVAL_SECONDS", "-1", False),
+        ("RUBINTV_POLL_INTERVAL_SECONDS", "0.5", True),
+        # Zero switches these two off; below zero means nothing.
+        ("RUBINTV_PREVIOUS_DAY_REFRESH_SECONDS", "0", True),
+        ("RUBINTV_PREVIOUS_DAY_REFRESH_SECONDS", "-1", False),
+        ("RUBINTV_RECENT_REFRESH_SECONDS", "0", True),
+        ("RUBINTV_RECENT_REFRESH_SECONDS", "-0.5", False),
+    ],
+)
+def test_intervals_must_make_sense(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str, accepted: bool
+) -> None:
+    monkeypatch.setenv(name, value)
+    field = name.removeprefix("RUBINTV_").lower()
+    if accepted:
+        settings = Settings(_env_file=None, site="test")
+        assert getattr(settings, field) == float(value)
+    else:
+        with pytest.raises(ValidationError, match=field):
+            Settings(_env_file=None, site="test")
+
+
 def test_instance_env_defaults_to_prod_and_reads_the_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -53,6 +53,9 @@ class Connection:
 
     id: str
     socket: WebSocket
+    # The login the handshake arrived with (``X-Auth-Request-User``, set by
+    # the ingress), for the connection's log lines; ``None`` without one.
+    user: str | None = None
     queue: asyncio.Queue[ServerMessage] = field(
         default_factory=lambda: asyncio.Queue(maxsize=_SEND_QUEUE_MAX)
     )
@@ -75,9 +78,15 @@ class ConnectionManager:
 
     async def connect(self, socket: WebSocket) -> Connection:
         await socket.accept()
-        conn = Connection(id=str(uuid4()), socket=socket)
+        conn = Connection(
+            id=str(uuid4()),
+            socket=socket,
+            user=socket.headers.get("x-auth-request-user"),
+        )
         self._connections[conn.id] = conn
-        log.info("ws.connect", conn=conn.id, total=len(self._connections))
+        log.info(
+            "ws.connect", conn=conn.id, user=conn.user, total=len(self._connections)
+        )
         return conn
 
     def disconnect(self, conn: Connection) -> None:
@@ -96,6 +105,7 @@ class ConnectionManager:
         log.info(
             "ws.disconnect",
             conn=conn.id,
+            user=conn.user,
             total=len(self._connections),
             frames_sent=conn.frames_sent,
             bytes_sent=conn.bytes_sent,
@@ -146,6 +156,7 @@ class ConnectionManager:
             log.warning(
                 "ws.client.slow",
                 conn=conn.id,
+                user=conn.user,
                 type=message.type,
                 queued=conn.queue.qsize(),
             )

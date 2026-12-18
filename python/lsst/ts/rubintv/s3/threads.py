@@ -31,6 +31,9 @@ Here each location has its own allowance instead. A location whose
 endpoint hangs fills only that, its further requests wait their turn
 without a thread, and the other locations' media and the shared pool
 carry on.
+
+The text files of a night report are read on the same threads, against
+the same allowance.
 """
 
 from __future__ import annotations
@@ -45,13 +48,13 @@ T = TypeVar("T")
 # A page asks for a handful of images at once, and a stream holds a thread
 # only while a chunk is being read, so this is rarely reached. It is half
 # of the 32 connections each location's client keeps (see ``S3ClientPool``),
-# which leaves the rest to the thumbnails, the metadata and the night
-# reports.
+# which leaves the rest to the thumbnails and the metadata.
 THREADS_PER_LOCATION = 16
 
 
 class ProxyThreads:
-    """Runs the media proxy's blocking S3 calls, so many at once a location.
+    """Runs the media proxy's blocking S3 calls, and the reads of a night
+    report's text, so many at once a location.
 
     Args:
         per_location: How many calls for one location may run at once.

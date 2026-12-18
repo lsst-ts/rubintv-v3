@@ -69,6 +69,12 @@ _PAGE_RELATIVE_URL = re.compile(r'(\s(?:src|href)=")\./')
 # deployment.ts). A JSON data block, not a script: it never executes.
 DEPLOYMENT_ELEMENT_ID = "rubintv-deployment"
 
+# First path segments (under the prefix) that belong to the backend: the
+# API, the WebSocket and the sub-app mounts. The catch-all never answers one
+# of these with the SPA. config/models.py reserves the same words, so no
+# location can be given one as its name.
+BACKEND_MOUNTS = frozenset({"api", "ws", "ddv", "exp_checker", "internal"})
+
 
 def render_index(page: str, prefix: str, instance_env: str) -> str:
     """Fit the built ``index.html`` to this deployment.
@@ -161,14 +167,27 @@ def mount_spa(
         # API/WS/sub-app routes are registered before this and take
         # precedence; anything reaching here that looks like an API call is
         # a genuine 404, not an SPA route. full_path is relative to the prefix,
-        # so these leading segments match regardless of the prefix.
-        if full_path.startswith(("api/", "ws", "ddv", "exp_checker", "internal")):
+        # so the first segment is the same whatever the prefix. The whole
+        # segment is compared: a location called "wstest" is a page.
+        if full_path.split("/", 1)[0] in BACKEND_MOUNTS:
+            raise HTTPException(status_code=404)
+        # A NUL ("%00"): no file and no page has one in its name, and
+        # resolve() below raises ValueError when given one.
+        if "\x00" in full_path:
             raise HTTPException(status_code=404)
         # Vite copies web/public/* verbatim into the dist root (the icons,
         # licenses/), so a path naming a real file is a static asset,
         # not an SPA route. resolve() + is_relative_to guards traversal.
+        root = dist_dir.resolve()
         candidate = (dist_dir / full_path).resolve()
-        if candidate.is_file() and candidate.is_relative_to(dist_dir.resolve()):
+        # The built index.html itself is never sent as a file: it has the
+        # build's "./" URLs and no deployment block, and would go out without
+        # the headers above.
+        if (
+            candidate.is_file()
+            and candidate.is_relative_to(root)
+            and candidate != root / "index.html"
+        ):
             return FileResponse(candidate)
         return _index_response()
 

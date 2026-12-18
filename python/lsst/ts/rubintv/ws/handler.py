@@ -41,6 +41,10 @@ A connection with nothing to carry is sent a heartbeat every
 A connection whose send queue fills is closed (see ``ConnectionManager``):
 the page reconnects and fetches everything again, which a message left out
 would never have told it to do.
+
+A subscription to a camera or nightReport topic that names a location or
+camera the config doesn't have is answered with an ``error`` message and
+not registered: nothing would ever be published to it.
 """
 
 from __future__ import annotations
@@ -49,6 +53,7 @@ import asyncio
 from contextlib import suppress
 
 from fastapi import WebSocket, WebSocketDisconnect, status
+from lsst.ts.rubintv.config.models import Models
 from lsst.ts.rubintv.data.controls import ControlStore, DetectorStore, RedisLink
 from lsst.ts.rubintv.data.events import StoreChange
 from lsst.ts.rubintv.data.store import EventStore
@@ -85,8 +90,31 @@ HEARTBEAT_SECONDS = 20.0
 _CLOSE_WAIT_SECONDS = 60.0
 
 
+def _report_exit(task: asyncio.Task[None]) -> None:
+    """Log a background task that has ended, unless it was cancelled.
+
+    The pump runs for the life of the process and is cancelled at shutdown.
+    Ended any other way, no page is sent another live update, and nothing
+    else would say so.
+    """
+    if task.cancelled():
+        return
+    exc = task.exception()
+    log.error(
+        "background.task.exited",
+        task=task.get_name(),
+        error=None if exc is None else repr(exc),
+        exc_info=exc if exc is not None else False,
+    )
+
+
 class WsService:
-    """Owns the connection manager and the bus pump task."""
+    """Owns the connection manager and the bus pump task.
+
+    ``models`` is the config a subscription's location and camera are
+    checked against; without it (tests of the service alone) any are
+    taken.
+    """
 
     def __init__(
         self,
@@ -94,16 +122,19 @@ class WsService:
         controls: ControlStore,
         detectors: DetectorStore,
         redis_link: RedisLink | None = None,
+        models: Models | None = None,
     ) -> None:
         self._store = store
         self._controls = controls
         self._detectors = detectors
         self._redis_link = redis_link if redis_link is not None else RedisLink()
+        self._models = models
         self.manager = ConnectionManager()
         self._pump_task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
         self._pump_task = asyncio.create_task(self._pump(), name="ws-bus-pump")
+        self._pump_task.add_done_callback(_report_exit)
 
     async def stop(self) -> None:
         if self._pump_task is not None:
@@ -242,10 +273,32 @@ class WsService:
                 camera=req.camera,
             )
             if req.action == "subscribe":
+                unknown = self._unknown(req)
+                if unknown is not None:
+                    self.manager.send_to(
+                        conn, ServerMessage(type="error", message=unknown)
+                    )
+                    continue
                 self.manager.subscribe(conn, req.topic_key())
                 self._send_snapshot(conn, req)
             else:
                 self.manager.unsubscribe(conn, req.topic_key())
+
+    def _unknown(self, req: SubscribeRequest) -> str | None:
+        """What a subscription names that the config doesn't have, if
+        anything.
+
+        Only the camera and nightReport topics name a location and camera;
+        the site-wide ones are subscribed to with an empty location.
+        """
+        if self._models is None or req.topic not in ("camera", "nightReport"):
+            return None
+        location = self._models.location(req.location)
+        if location is None:
+            return f"unknown location: {req.location}"
+        if req.camera is None or location.camera(req.camera) is None:
+            return f"unknown camera {req.camera!r} at location {req.location!r}"
+        return None
 
     async def _send_loop(self, conn: Connection) -> None:
         while True:
