@@ -113,7 +113,15 @@ What a poll reads, and how soon a change in ConsDB shows:
 When a poll fails, for any reason, the last blocks stay up and the page
 says "Showing last known blocks" with the reason. If no poll has succeeded
 for five minutes and none has reported a failure, it says "ConsDB not read
-since" with the time.
+since" with the time. The **Status** page has a box for the guide: for
+each instrument, whether its background task is running, when ConsDB was
+last read, when the older nights were last read in full, and the error if
+there is one (`GET /api/guide/status`). An admin sees a button there,
+"Read the guide from ConsDB again" (`POST /api/guide/rebuild`), which
+drops the guide's cache files and reads every night afresh at once, for
+when what the guide shows is doubted before the daily read; the blocks stay
+up while it reads. "Flush historical cache" on the Admin page is the S3
+index's and does not touch the guide.
 
 The cache is two files an instrument: `<instrument>.json`, the nights
 before the newest two (a few MB, written when the daily read finishes or
@@ -194,9 +202,11 @@ it in the pod's log.
 | `guide.cache.load_failed` | error | The cache file couldn't be read (traceback attached); a cold start. |
 | `guide.cache.disabled` | warning | The cache directory couldn't be created (`dir`, `error`), so the guide runs without a cache. Logged once. |
 | `guide.cache.write_failed` | warning | Writing the cache failed (`path`, `error`). Retried after each poll, and logged once until a write succeeds. |
+| `guide.cache.drop_failed` | warning | A rebuild couldn't delete a cache file (`path`, `error`); the read goes ahead and overwrites it. |
 | `guide.page` | debug | A page of `rows` read from ConsDB. |
-| `guide.swept` | info | An `instrument`'s older nights (those `before` a day_obs) were read from the start: `blocks`, `exposures`. At startup without a cache, then once a day. |
+| `guide.swept` | info | An `instrument`'s older nights (those `before` a day_obs) were read from the start: `blocks`, `exposures`. At startup without a cache, then once a day, and after a rebuild. |
 | `guide.rows.rejected` | warning | `rows` of the newest two nights couldn't be read as exposures and were left out; `first` is one of them (its exposure id and what was wrong). Logged when the count changes, not on every poll. |
+| `guide.rebuild` | warning | An admin had the guide read again (the request itself is `admin.guide_rebuild.request`, with the `user`). |
 | `guide.consdb.error` | warning | A ConsDB query failed (`error`, e.g. `ConsDB HTTP 401`). The page shows it (during the first sweep as "Sweep stalled…"), keeps serving the last blocks, and the next poll retries. |
 | `guide.poll.error` | error | A poll failed for a reason that is not ConsDB being unreachable (traceback attached). The page shows "the guide could not be updated" with the error's class; retried at the next interval. |
 | `token.unreadable` | warning | A token file (`path`) couldn't be read, so what it gates runs without it: the ConsDB token, the Zephyr token or the Jira credential. |

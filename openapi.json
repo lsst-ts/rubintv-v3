@@ -463,6 +463,32 @@
         }
       }
     },
+    "/api/guide/status": {
+      "get": {
+        "tags": [
+          "guide"
+        ],
+        "summary": "Guide Status",
+        "description": "Each instrument's state, for the Status page; empty with no guide.\n\nHere and not in ``/api/health/status``: nothing about the guide bears\non whether the app is healthy or ready.",
+        "operationId": "guide_status_api_guide_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GuideStatusOut"
+                  },
+                  "type": "array",
+                  "title": "Response Guide Status Api Guide Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/guide/programs": {
       "get": {
         "tags": [
@@ -509,6 +535,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GuideBlocksOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/guide/rebuild": {
+      "post": {
+        "tags": [
+          "guide"
+        ],
+        "summary": "Rebuild Guide",
+        "description": "Drop the guide's cache and read every night from ConsDB again.\n\nThe guide reads its older nights again by itself once a day, so this\nis for when what it shows is doubted sooner. The blocks stay served\nuntil the new read has succeeded. Apart from \"Flush historical cache\",\nwhich is the S3 index's and would cost a rescan of the buckets.",
+        "operationId": "rebuild_guide_api_guide_rebuild_post",
+        "parameters": [
+          {
+            "name": "x-auth-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminActionOut"
                 }
               }
             }
@@ -2420,6 +2496,91 @@
         ],
         "title": "GuideInstrumentOut",
         "description": "An instrument the guide covers, and where its exposures live in\nRubinTV so a block can link to its camera date page and viewers."
+      },
+      "GuideStatusOut": {
+        "properties": {
+          "instrument": {
+            "type": "string",
+            "title": "Instrument"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "loading": {
+            "type": "boolean",
+            "title": "Loading"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "swept_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swept At"
+          },
+          "blocks": {
+            "type": "integer",
+            "title": "Blocks"
+          },
+          "exposures": {
+            "type": "integer",
+            "title": "Exposures"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "instrument",
+          "running",
+          "loading",
+          "checked_at",
+          "updated_at",
+          "swept_at",
+          "blocks",
+          "exposures",
+          "error"
+        ],
+        "title": "GuideStatusOut",
+        "description": "One instrument of the guide, as its background task left it. The\nguide is no part of readiness: this is for seeing that it is alive and\ncurrent, which its page of blocks can't show."
       },
       "HTTPValidationError": {
         "properties": {

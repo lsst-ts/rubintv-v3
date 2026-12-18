@@ -33,18 +33,23 @@ gives the reason as ``error``, so the SPA can keep the page and say so.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from lsst.ts.rubintv.api.admin import require_site_admin
 from lsst.ts.rubintv.api.deps import get_app_state
 from lsst.ts.rubintv.api.schemas import (
+    AdminActionOut,
     BlockOut,
     GuideBlocksOut,
     GuideConfigOut,
     GuideInstrumentOut,
+    GuideStatusOut,
     ProgramNamesOut,
 )
 from lsst.ts.rubintv.config.models import Models
+from lsst.ts.rubintv.logging import get_logger
 from lsst.ts.rubintv.state import AppState
 
 router = APIRouter()
+log = get_logger(__name__)
 
 # The observing day rolls over at noon UTC (see data/dayobs.py); the timeline
 # draws each day_obs row as the 24 h starting then.
@@ -105,6 +110,32 @@ def guide_config(state: AppState = Depends(get_app_state)) -> GuideConfigOut:
     )
 
 
+@router.get("/guide/status", response_model=list[GuideStatusOut])
+def guide_status(state: AppState = Depends(get_app_state)) -> list[GuideStatusOut]:
+    """Each instrument's state, for the Status page; empty with no guide.
+
+    Here and not in ``/api/health/status``: nothing about the guide bears
+    on whether the app is healthy or ready.
+    """
+    service = state.guide
+    if service is None:
+        return []
+    return [
+        GuideStatusOut(
+            instrument=guide.instrument,
+            running=service.running(guide),
+            loading=not guide.swept,
+            checked_at=guide.checked_at,
+            updated_at=guide.updated_at,
+            swept_at=guide.swept_at,
+            blocks=len(guide.blocks()),
+            exposures=guide.exposures_seen,
+            error=guide.error,
+        )
+        for guide in service.instruments.values()
+    ]
+
+
 @router.get("/guide/programs", response_model=ProgramNamesOut)
 def program_names(state: AppState = Depends(get_app_state)) -> ProgramNamesOut:
     names = state.block_names
@@ -135,3 +166,22 @@ def guide_blocks(
         exposures=guide.exposures_seen,
         error=guide.error,
     )
+
+
+@router.post("/guide/rebuild", response_model=AdminActionOut)
+async def rebuild_guide(
+    state: AppState = Depends(get_app_state),
+    user: str = Depends(require_site_admin),
+) -> AdminActionOut:
+    """Drop the guide's cache and read every night from ConsDB again.
+
+    The guide reads its older nights again by itself once a day, so this
+    is for when what it shows is doubted sooner. The blocks stay served
+    until the new read has succeeded. Apart from "Flush historical cache",
+    which is the S3 index's and would cost a rescan of the buckets.
+    """
+    if state.guide is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "the guide is not running")
+    log.warning("admin.guide_rebuild.request", user=user or "?")
+    await state.guide.rebuild()
+    return AdminActionOut(ok=True, detail="reading the guide from ConsDB again")

@@ -55,6 +55,57 @@
 }
 
 .guide-notice { color: var(--ink-soft); }
+
+/* The guide's box on the Status page (components/GuideHealth): a card of
+   its own below the cameras, an instrument a column. */
+.guide-health {
+  max-width: 44rem;
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  background: var(--paper-2);
+  border: 1.5px solid var(--stroke);
+  border-radius: 0.4rem;
+  box-shadow: var(--shadow-card);
+}
+.guide-health h2 { font-size: 1rem; margin: 0 0 0.5rem; }
+.guide-health h2 a { color: var(--accent); text-decoration: none; }
+.guide-health h2 a:hover { text-decoration: underline; }
+.guide-health-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+}
+.guide-health-list li { flex: 1 1 16rem; min-width: 0; }
+.guide-health-name { font-weight: 600; }
+.guide-health-state {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  background: var(--warn);
+  color: #1a1a1a;
+}
+.guide-health-state--current { background: var(--good); color: #fff; }
+.guide-health-state--loading { background: var(--accent-line); }
+.guide-health-detail p { margin: 0.2rem 0 0; font-size: 0.85rem; color: var(--ink-soft); }
+.guide-health-detail p[role="alert"] { color: var(--warn); overflow-wrap: anywhere; }
+.guide-health-action { margin-top: 0.75rem; }
+/* The button before its confirm step, in the app's .btn register (the
+   confirm pair has styles of its own). */
+.guide-health-action > button {
+  padding: 6px 12px;
+  border: 1px solid var(--line-mid);
+  border-radius: 6px;
+  background: var(--paper);
+  font: 500 14px var(--hand);
+  color: var(--ink);
+  cursor: pointer;
+}
+.guide-health-action > button:hover { background: var(--paper-3); border-color: var(--ink-soft); }
+.guide-health-note { margin: 0.35rem 0 0; font-size: 0.8rem; color: var(--ink-soft); }
 .guide-empty { color: var(--ink-soft); font-style: italic; }
 
 /* Responsive layout container */

@@ -13,6 +13,7 @@ import type {
   DetectorsConfigOut,
   GuideBlocksOut,
   GuideConfigOut,
+  GuideStatus,
   LocationOut,
   LocationSummary,
   Metadata,
@@ -84,6 +85,8 @@ export const api = {
   guideBlocks: (instrument: string) =>
     getJson<GuideBlocksOut>(`/guide/${enc(instrument)}/blocks`),
   guidePrograms: () => getJson<ProgramNamesOut>("/guide/programs"),
+  guideStatus: () => getJson<GuideStatus[]>("/guide/status"),
+  guideRebuild: () => postJson<AdminActionOut>("/guide/rebuild"),
 
   location: (loc: string) => getJson<LocationOut>(`/locations/${enc(loc)}`),
 

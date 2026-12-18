@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { usePageTitle } from "../lib/usePageTitle";
 import { ConnectionStatus } from "../components/ConnectionStatus";
 import { S3Status } from "../components/S3Status";
+import { GuideHealth } from "../components/GuideHealth";
 import type { CameraStatus } from "../lib/types";
 
 // Site-wide operational view of historical-scan progress. Collection is
@@ -143,6 +144,9 @@ export function Status() {
           </div>
         </section>
       )}
+      {/* Last on the page, below the cameras: the guide is no part of the
+          scan above it. */}
+      <GuideHealth />
     </section>
   );
 }

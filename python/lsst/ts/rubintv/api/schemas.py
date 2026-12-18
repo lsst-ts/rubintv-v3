@@ -336,6 +336,30 @@ class GuideBlocksOut(BaseModel):
     """Why the last poll failed, if it did; the blocks are still served."""
 
 
+class GuideStatusOut(BaseModel):
+    """One instrument of the guide, as its background task left it. The
+    guide is no part of readiness: this is for seeing that it is alive and
+    current, which its page of blocks can't show."""
+
+    instrument: str
+    running: bool
+    """Whether the instrument's task is alive. False means nothing is
+    updating it, and nothing will until a restart."""
+    loading: bool
+    """True until there are blocks to show."""
+    checked_at: datetime | None
+    """When ConsDB was last read successfully."""
+    updated_at: datetime | None
+    """When the blocks last changed."""
+    swept_at: datetime | None
+    """When the nights before the newest two were last read from the start
+    (they are once a day)."""
+    blocks: int
+    exposures: int
+    error: str | None
+    """Why the last poll failed, if it did."""
+
+
 class ProgramNamesOut(BaseModel):
     names: dict[str, str]
     """Science-program key (``BLOCK-T123`` or ``BLOCK-123``) -> description."""

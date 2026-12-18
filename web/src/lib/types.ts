@@ -38,6 +38,7 @@ export type DetectorStatus = Record<string, import("./detectorUtils").SetPayload
 
 // Observing-block guide.
 export type GuideConfigOut = Schemas["GuideConfigOut"];
+export type GuideStatus = Schemas["GuideStatusOut"];
 export type GuideInstrumentOut = Schemas["GuideInstrumentOut"];
 export type GuideBlocksOut = Schemas["GuideBlocksOut"];
 export type BlockOut = Schemas["BlockOut"];

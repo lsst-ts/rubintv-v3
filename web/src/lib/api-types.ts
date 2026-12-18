@@ -203,6 +203,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/guide/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guide Status
+         * @description Each instrument's state, for the Status page; empty with no guide.
+         *
+         *     Here and not in ``/api/health/status``: nothing about the guide bears
+         *     on whether the app is healthy or ready.
+         */
+        get: operations["guide_status_api_guide_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/guide/programs": {
         parameters: {
             query?: never;
@@ -231,6 +254,31 @@ export interface paths {
         get: operations["guide_blocks_api_guide__instrument__blocks_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/guide/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild Guide
+         * @description Drop the guide's cache and read every night from ConsDB again.
+         *
+         *     The guide reads its older nights again by itself once a day, so this
+         *     is for when what it shows is doubted sooner. The blocks stay served
+         *     until the new read has succeeded. Apart from "Flush historical cache",
+         *     which is the S3 index's and would cost a rescan of the buckets.
+         */
+        post: operations["rebuild_guide_api_guide_rebuild_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -900,6 +948,32 @@ export interface components {
             /** Quicklook Viewer Link */
             quicklook_viewer_link: string | null;
         };
+        /**
+         * GuideStatusOut
+         * @description One instrument of the guide, as its background task left it. The
+         *     guide is no part of readiness: this is for seeing that it is alive and
+         *     current, which its page of blocks can't show.
+         */
+        GuideStatusOut: {
+            /** Instrument */
+            instrument: string;
+            /** Running */
+            running: boolean;
+            /** Loading */
+            loading: boolean;
+            /** Checked At */
+            checked_at: string | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** Swept At */
+            swept_at: string | null;
+            /** Blocks */
+            blocks: number;
+            /** Exposures */
+            exposures: number;
+            /** Error */
+            error: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1428,6 +1502,26 @@ export interface operations {
             };
         };
     };
+    guide_status_api_guide_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuideStatusOut"][];
+                };
+            };
+        };
+    };
     program_names_api_guide_programs_get: {
         parameters: {
             query?: never;
@@ -1466,6 +1560,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GuideBlocksOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuild_guide_api_guide_rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-auth-user"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionOut"];
                 };
             };
             /** @description Validation Error */

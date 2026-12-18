@@ -40,6 +40,11 @@ from pydantic import ValidationError
 from tests.conftest import CONFIG_PATH, TEST_BUCKET, PrefixedTestClient
 from tests.test_guide import COLUMNS, FakeConsDb, row
 
+# A site admin of the test site, by the header the app reads the user from.
+# Both names: this branch reads X-Auth-User and tickets/DM-55435 has moved
+# to Gafaelfawr's X-Auth-Request-User, which this will be merged with.
+ADMIN = {"X-Auth-User": "testadmin", "X-Auth-Request-User": "testadmin"}
+
 
 @contextmanager
 def run_app(**overrides: object) -> Iterator[PrefixedTestClient]:
@@ -64,6 +69,8 @@ def test_guide_is_disabled_without_a_consdb_url() -> None:
         cfg = app.get("/api/guide").json()
         assert cfg["enabled"] is False and cfg["instruments"] == []
         assert cfg["error"] is None  # never configured, which is no error
+        assert app.get("/api/guide/status").json() == []
+        assert app.post("/api/guide/rebuild", headers=ADMIN).status_code == 404
         assert cfg["day_start_utc_hour"] == 12
         assert app.get("/api/guide/lsstcam/blocks").status_code == 404
         names = app.get("/api/guide/programs").json()
@@ -343,6 +350,35 @@ def test_blocks_are_served_once_the_sweep_completes(
         assert app.get("/api/guide/latiss/blocks").status_code == 200
         assert app.get("/api/guide/nope/blocks").status_code == 404
 
+        # Each instrument's state, for the Status page: the guide's own
+        # page can't show that it is alive and current.
+        status = app.get("/api/guide/status").json()
+        assert [g["instrument"] for g in status] == ["lsstcam", "latiss"]
+        assert status[0] == {
+            "instrument": "lsstcam",
+            "running": True,
+            "loading": False,
+            "checked_at": body["checked_at"],
+            "updated_at": body["updated_at"],
+            "swept_at": status[0]["swept_at"],
+            "blocks": 2,
+            "exposures": 4,
+            "error": None,
+        }
+        assert status[0]["swept_at"] is not None
+
+        # An admin can have it read again; nobody else can.
+        swept = status[0]["swept_at"]
+        assert app.post("/api/guide/rebuild").status_code == 403
+        reply = app.post("/api/guide/rebuild", headers=ADMIN)
+        assert reply.status_code == 200 and reply.json()["ok"] is True
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            again = app.get("/api/guide/status").json()[0]
+            if again["swept_at"] != swept:
+                break
+            time.sleep(0.05)
+        assert again["swept_at"] != swept and again["blocks"] == 2
     # Each instrument was asked for from its own schema.
     assert fakes["cdb_lsstcam."].queries and fakes["cdb_latiss."].queries
 
