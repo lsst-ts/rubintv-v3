@@ -34,8 +34,6 @@ jmespath==1.1.0
     # via
     #   boto3
     #   botocore
-orjson==3.11.9
-    # via rubintv
 pillow==13.0.0
     # via rubintv
 pydantic==2.13.4
