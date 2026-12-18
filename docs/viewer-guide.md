@@ -18,13 +18,13 @@ e.g. "≥ 770", "between 770 and 786", "> 500".
 
 ## Sharing a view with a URL
 
-The page URL captures the view, so copying it (or the **Copy link** button)
+The page URL captures the view, so copying it from the browser's address bar
 reproduces what you're looking at. The path selects the location and camera;
 query parameters carry the rest:
 
 | Parameter     | Example              | Meaning                                  |
 | ------------- | -------------------- | ---------------------------------------- |
-| `date`        | `date=2026-04-10`    | The day being viewed (UTC `dayObs`).     |
+| `date`        | `date=2026-04-10`    | The observing day being viewed (`dayObs`). It runs from 12:00 UTC on that date to 12:00 UTC on the next, so before noon UTC the current observing day is still the previous calendar date. |
 | `seq`         | `seq=786`            | The selected sequence (on a channel view). |
 | `seq_filter`  | `seq_filter=gte770-lte786` | A `Seq.No` table filter (see below). |
 
@@ -71,3 +71,14 @@ Example — deep-link to AuxTel on 2026-04-10 showing only sequences 770–786:
 ```
 /summit/auxtel?date=2026-04-10&seq_filter=gte770-lte786
 ```
+
+### `headerless` — a view on its own
+
+Adding `headerless=true` to any page's URL shows the view alone, without
+the app's top bar, breadcrumbs and tabs, so it can be set in a frame on
+another page.
+
+## Keyboard shortcuts
+
+Press `?` for the list of keyboard shortcuts; `?` again, or `Esc`, closes
+it.

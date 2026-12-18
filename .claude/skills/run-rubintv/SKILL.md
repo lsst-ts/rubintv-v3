@@ -106,8 +106,8 @@ Same two commands in two terminals, foregrounded; browse
 ## Test
 
 ```bash
-cd web && npx vitest run        # 152 tests, ~15s
-uv run pytest -q                # 250 tests, ~55s, writes htmlcov/
+cd web && npx vitest run        # the whole frontend suite; add a path for one file
+uv run pytest -q                # the whole backend suite, writes htmlcov/
 ```
 
 ## Gotchas
