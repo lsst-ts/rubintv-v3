@@ -15,6 +15,7 @@ import {
   createPlaceholders,
   getStatusClass,
   getStatusColor,
+  getStatusLabel,
   type SetPayload,
   type WorkerStatus,
 } from "../lib/detectorUtils";
@@ -67,6 +68,16 @@ const SETS = {
   aosSet3: "CWFS Worker Set 4",
 } as const;
 
+// Which corner map each of those sets is drawn on.
+const MAPS: Record<keyof typeof SETS, DetectorMap> = {
+  sfmSet0: detectorMap,
+  sfmSet1: detectorMap,
+  aosSet0: cwfsMap,
+  aosSet1: cwfsMap,
+  aosSet2: cwfsMap,
+  aosSet3: cwfsMap,
+};
+
 export function Detectors() {
   usePageTitle("Cluster Status");
   const qc = useQueryClient();
@@ -105,19 +116,20 @@ export function Detectors() {
       />
 
       <Legend />
+      <Unplaced sets={sets} />
 
       <div className="main-detectors">
         <CanvasSection
           name="sfmSet0"
           title={SETS.sfmSet0}
-          map={detectorMap as DetectorMap}
+          map={MAPS.sfmSet0}
           payload={sets.sfmSet0}
           size="large"
         />
         <CanvasSection
           name="sfmSet1"
           title={SETS.sfmSet1}
-          map={detectorMap as DetectorMap}
+          map={MAPS.sfmSet1}
           payload={sets.sfmSet1}
           size="large"
         />
@@ -133,28 +145,28 @@ export function Detectors() {
         <CanvasSection
           name="aosSet0"
           title={SETS.aosSet0}
-          map={cwfsMap as DetectorMap}
+          map={MAPS.aosSet0}
           payload={sets.aosSet0}
           size="small"
         />
         <CanvasSection
           name="aosSet1"
           title={SETS.aosSet1}
-          map={cwfsMap as DetectorMap}
+          map={MAPS.aosSet1}
           payload={sets.aosSet1}
           size="small"
         />
         <CanvasSection
           name="aosSet2"
           title={SETS.aosSet2}
-          map={cwfsMap as DetectorMap}
+          map={MAPS.aosSet2}
           payload={sets.aosSet2}
           size="small"
         />
         <CanvasSection
           name="aosSet3"
           title={SETS.aosSet3}
-          map={cwfsMap as DetectorMap}
+          map={MAPS.aosSet3}
           payload={sets.aosSet3}
           size="small"
         />
@@ -274,27 +286,56 @@ function SetAge({ name }: { name: string }) {
   );
 }
 
-const LEGEND: { cls: string; label: string }[] = [
+// The mark drawn on a worker whose status the page has no colour for. It
+// shares the missing grey, so the mark is what tells the two apart.
+const UNKNOWN_MARK = "?";
+
+const LEGEND: { cls: string; label: string; mark?: string }[] = [
   { cls: "status-free", label: "Free" },
   { cls: "status-busy", label: "Busy" },
   { cls: "status-queued", label: "Queued" },
   { cls: "status-restarting", label: "Restarting" },
   { cls: "status-guest", label: "Guest payload" },
   { cls: "status-missing", label: "Missing" },
+  { cls: "status-unknown", label: "Unknown", mark: UNKNOWN_MARK },
 ];
 
 function Legend() {
   return (
     <div className="legend">
       <div className="legend-items">
-        {LEGEND.map(({ cls, label }) => (
+        {LEGEND.map(({ cls, label, mark }) => (
           <div key={cls} className="legend-item">
-            <div className={`legend-color ${cls}`} />
+            <div className={`legend-color ${cls}`}>{mark}</div>
             <span>{label}</span>
           </div>
         ))}
       </div>
     </div>
+  );
+}
+
+// Workers a set reported under ids its map has no detector for. There is
+// nowhere to draw them, so they are counted here (the ids are in the
+// tooltip) rather than dropped without a word.
+function Unplaced({ sets }: { sets: DetectorStatus }) {
+  const found = (Object.keys(SETS) as (keyof typeof SETS)[]).flatMap((name) => {
+    const ids = Object.keys(sets[name]?.workers ?? {}).filter(
+      (id) => !Object.hasOwn(MAPS[name], id),
+    );
+    return ids.length > 0 ? [{ title: SETS[name], ids }] : [];
+  });
+  if (found.length === 0) return null;
+  const total = found.reduce((n, { ids }) => n + ids.length, 0);
+  return (
+    <p
+      className="cluster-freshness"
+      title={found.map(({ title, ids }) => `${title}: ${ids.join(", ")}`).join("\n")}
+    >
+      Not drawn: {total} {total === 1 ? "worker" : "workers"} reported under an
+      id that is not on this page's map (
+      {found.map(({ title, ids }) => `${title}: ${ids.length}`).join(", ")}).
+    </p>
   );
 }
 
@@ -367,17 +408,30 @@ function Cells({
   return (
     <div className={`${prefix}-cells`}>
       {Object.entries(workers).map(([i, status]) => (
-        <Cell key={`${prefix}-${i}`} status={status} />
+        <Cell key={`${prefix}-${i}`} id={i} status={status} />
       ))}
     </div>
   );
 }
 
-function Cell({ status }: { status: WorkerStatus }) {
+// A cell says in words what its colour says, on hover and to a screen
+// reader: which worker it is and its state. The colours alone are close
+// enough in lightness that two states can't always be told apart by eye.
+function Cell({ id, status }: { id: string; status: WorkerStatus }) {
+  const cls = getStatusClass(status.status);
+  const queued = status.status === "queued";
+  const length =
+    queued && status.queue_length !== undefined
+      ? ` (queue length ${status.queue_length})`
+      : "";
+  const name = `Worker ${id}: ${getStatusLabel(status.status)}${length}`;
   return (
-    <div className={`detector-cell ${getStatusClass(status.status)}`}>
-      {status.status === "queued" && (
+    <div className={`detector-cell ${cls}`} role="img" aria-label={name} title={name}>
+      {queued && (
         <div className="detector-cell-content queue-length">{status.queue_length}</div>
+      )}
+      {cls === "status-unknown" && (
+        <div className="detector-cell-content queue-length">{UNKNOWN_MARK}</div>
       )}
     </div>
   );
@@ -479,7 +533,7 @@ function DetectorCanvas({
     ctx.lineWidth = dpr;
 
     for (const [id, det] of Object.entries(map)) {
-      const status = workers[id] ?? { status: "unknown", queue_length: 0 };
+      const status: WorkerStatus = workers[id] ?? { status: "missing" };
       const { upperLeft, upperRight, lowerLeft, lowerRight } = det.corners;
       ctx.globalAlpha = 0.9;
       ctx.beginPath();
@@ -493,20 +547,40 @@ function DetectorCanvas({
       ctx.stroke();
 
       ctx.globalAlpha = 1;
-      if (status.status === "queued" && status.queue_length) {
+      // A queue's length on its red, or the mark that tells a status the
+      // page doesn't know from the missing grey it is filled with.
+      const queue = status.status === "queued" && status.queue_length;
+      const unknown = getStatusClass(status.status) === "status-unknown";
+      if (queue || unknown) {
         const cx = toX((upperLeft[0] + lowerRight[0]) / 2);
         const cy = toY((upperLeft[1] + lowerRight[1]) / 2);
-        ctx.fillStyle = "white";
+        ctx.fillStyle = queue ? "white" : "#1a1a1a";
         ctx.font = "bold 14px Arial";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(String(status.queue_length), cx, cy);
+        ctx.fillText(queue ? String(queue) : UNKNOWN_MARK, cx, cy);
       }
     }
   }, [map, workers, size, bounds]);
 
+  // A polygon can't carry a title of its own, so the canvas says in words
+  // what it shows as a whole: how many of its workers are in each state.
+  const counts = new Map<string, number>();
+  for (const id of Object.keys(map)) {
+    const label = getStatusLabel(workers[id]?.status ?? "missing");
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const summary =
+    "Workers by state: " + [...counts].map(([label, n]) => `${n} ${label}`).join(", ");
+
   return (
-    <div ref={containerRef} className="detector-canvas">
+    <div
+      ref={containerRef}
+      className="detector-canvas"
+      role="img"
+      aria-label={summary}
+      title={summary}
+    >
       <canvas ref={canvasRef} />
     </div>
   );

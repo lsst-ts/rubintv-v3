@@ -196,13 +196,178 @@ test("a set reporting a worker count shows that many cells", async () => {
   expect(new Set(cells().slice(1))).toEqual(new Set(["status-missing"]));
 });
 
+// The cells' colours are close enough that two states can look alike, and
+// a colour says nothing to a screen reader, so each cell also says which
+// worker it is and its state in words.
+test("each cell names its worker and its state, on hover and to a screen reader", async () => {
+  stub();
+  const qc = createQueryClient();
+  renderDetectors(qc);
+  const section = (await screen.findByText("SFM Step 1b")).closest(
+    ".step1b-section",
+  ) as HTMLElement;
+  // Before any report, every cell is a worker nothing has been heard from.
+  expect(within(section).getAllByRole("img")).toHaveLength(8);
+  expect(
+    within(section).getByRole("img", { name: "Worker 7: Missing" }).title,
+  ).toBe("Worker 7: Missing");
+
+  act(() =>
+    applyLiveMessage(
+      qc,
+      snapshot({
+        sfmStep1b: {
+          workers: {
+            "0": { status: "queued", queue_length: 4 },
+            "1": { status: "free" },
+            "2": { status: "busy" },
+            "3": { status: "restarting" },
+            "4": { status: "guest" },
+            "5": { status: "queued" }, // no length given: none claimed
+            "6": { status: "queued", queue_length: 0 },
+          },
+        },
+      }),
+    ),
+  );
+  await within(section).findByText("4");
+  const names = within(section)
+    .getAllByRole("img")
+    .map((cell) => cell.getAttribute("aria-label"));
+  expect(names).toEqual([
+    "Worker 0: Queued (queue length 4)",
+    "Worker 1: Free",
+    "Worker 2: Busy",
+    "Worker 3: Restarting",
+    "Worker 4: Guest payload",
+    "Worker 5: Queued",
+    "Worker 6: Queued (queue length 0)",
+  ]);
+  // The tooltip says the same as the accessible name.
+  for (const cell of within(section).getAllByRole("img")) {
+    expect(cell.title).toBe(cell.getAttribute("aria-label"));
+  }
+});
+
+test("a status the page doesn't know is called unknown, not missing", async () => {
+  stub();
+  const qc = createQueryClient();
+  renderDetectors(qc);
+  const section = (await screen.findByText("SFM Step 1b")).closest(
+    ".step1b-section",
+  ) as HTMLElement;
+  // The legend has an entry for each, the unknown one carrying its mark.
+  const legend = screen.getByText("Missing").closest(".legend") as HTMLElement;
+  const swatch = (label: string) =>
+    within(legend).getByText(label).previousElementSibling as HTMLElement;
+  expect(swatch("Unknown").className).toBe("legend-color status-unknown");
+  expect(swatch("Unknown").textContent).toBe("?");
+  expect(swatch("Missing").className).toBe("legend-color status-missing");
+  expect(swatch("Missing").textContent).toBe("");
+
+  act(() =>
+    applyLiveMessage(
+      qc,
+      snapshot({
+        sfmStep1b: {
+          workers: {
+            "0": { status: "error" },
+            "1": { status: "missing" },
+            "2": { status: "" },
+          },
+        },
+      }),
+    ),
+  );
+  const unknown = await within(section).findByRole("img", {
+    name: "Worker 0: Unknown: error",
+  });
+  expect(unknown.title).toBe("Worker 0: Unknown: error");
+  expect(unknown.className).toBe("detector-cell status-unknown");
+  expect(unknown.textContent).toBe("?");
+  const missing = within(section).getByRole("img", { name: "Worker 1: Missing" });
+  expect(missing.className).toBe("detector-cell status-missing");
+  expect(missing.textContent).toBe("");
+  // A worker that reported no status at all did still report.
+  const blank = within(section).getByRole("img", {
+    name: "Worker 2: Unknown: (blank)",
+  });
+  expect(blank.className).toBe("detector-cell status-unknown");
+});
+
+// A focal-plane set can only draw the ids its map has a detector for. One
+// reported under any other id used to vanish; now the page says how many.
+test("workers reported under ids the map doesn't have are counted, not dropped", async () => {
+  stub();
+  const qc = createQueryClient();
+  renderDetectors(qc);
+  await screen.findByText(SET1);
+  expect(screen.queryByText(/^Not drawn/)).toBeNull();
+
+  // Every id on its map: still nothing to say.
+  act(() =>
+    applyLiveMessage(
+      qc,
+      snapshot({
+        sfmSet0: { workers: { "0": { status: "busy" }, "188": { status: "free" } } },
+        aosSet1: { workers: { "191": { status: "busy" } } },
+      }),
+    ),
+  );
+  expect(screen.queryByText(/^Not drawn/)).toBeNull();
+
+  act(() =>
+    applyLiveMessage(
+      qc,
+      snapshot({
+        sfmSet0: { workers: { "0": { status: "busy" }, "189": { status: "free" } } },
+      }),
+    ),
+  );
+  const one = await screen.findByText(/^Not drawn/);
+  expect(one.textContent).toBe(
+    "Not drawn: 1 worker reported under an id that is not on this page's map (Imaging Worker Set 1: 1).",
+  );
+  expect(one.title).toBe("Imaging Worker Set 1: 189");
+
+  // Several, over two sets. An id that is only a property every object
+  // has ("toString") is not on the map either.
+  act(() =>
+    applyLiveMessage(
+      qc,
+      snapshot({
+        sfmSet0: {
+          workers: {
+            "0": { status: "busy" },
+            "189": { status: "free" },
+            "190": { status: "busy" },
+          },
+        },
+        aosSet1: {
+          workers: { "191": { status: "busy" }, toString: { status: "busy" } },
+        },
+        // A set of plain cells draws whatever ids it is given.
+        sfmStep1b: { workers: { "999": { status: "busy" } } },
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.getByText(/^Not drawn/).textContent).toBe(
+      "Not drawn: 3 workers reported under an id that is not on this page's map (Imaging Worker Set 1: 2, CWFS Worker Set 2: 1).",
+    ),
+  );
+  expect(screen.getByText(/^Not drawn/).title).toBe(
+    "Imaging Worker Set 1: 189, 190\nCWFS Worker Set 2: toString",
+  );
+});
+
 describe("the focal-plane canvas", () => {
   // jsdom has neither layout nor a 2D context: give the canvas container a
   // width (delivered through a ResizeObserver that fires on observe, as a
   // browser's does) and record what each canvas draws.
   interface Drawn {
     fills: string[];
-    texts: Array<[string, number, number]>;
+    texts: Array<[string, number, number, string]>;
   }
   const drawn = new Map<HTMLCanvasElement, Drawn>();
   const realRO = globalThis.ResizeObserver;
@@ -240,7 +405,7 @@ describe("the focal-plane canvas", () => {
           rec.fills.push(ctx.fillStyle);
         },
         fillText(t: string, x: number, y: number) {
-          rec.texts.push([t, x, y]);
+          rec.texts.push([t, x, y, ctx.fillStyle]);
         },
       };
       return ctx;
@@ -285,8 +450,78 @@ describe("the focal-plane canvas", () => {
     expect(new Set(fills.slice(3))).toEqual(new Set(["#d1d5db"]));
     // Only the queue with a length is labelled, inside the canvas.
     expect(texts).toHaveLength(1);
-    const [label, x, y] = texts[0];
+    const [label, x, y, colour] = texts[0];
     expect(label).toBe("3");
+    expect(colour).toBe("white");
+    for (const v of [x, y]) {
+      expect(v).toBeGreaterThan(0);
+      expect(v).toBeLessThan(400);
+    }
+  });
+
+  test("says in words how many workers are in each state", async () => {
+    // A polygon has no tooltip or name of its own, so the canvas as a
+    // whole carries the count of each state.
+    stub();
+    const qc = createQueryClient();
+    renderDetectors(qc);
+    const section = (await screen.findByText(SET1)).closest(
+      ".detector-section",
+    ) as HTMLElement;
+    const picture = within(section).getByRole("img");
+    expect(picture.getAttribute("aria-label")).toBe(
+      "Workers by state: 189 Missing",
+    );
+
+    act(() =>
+      applyLiveMessage(
+        qc,
+        snapshot({
+          sfmSet0: {
+            workers: {
+              "0": { status: "queued", queue_length: 3 },
+              "1": { status: "busy" },
+              "2": { status: "queued" },
+              "5": { status: "error" },
+            },
+          },
+        }),
+      ),
+    );
+    const said = "Workers by state: 2 Queued, 1 Busy, 185 Missing, 1 Unknown: error";
+    await waitFor(() => expect(picture.getAttribute("aria-label")).toBe(said));
+    expect(picture.title).toBe(said);
+    expect(picture.querySelector("canvas")).not.toBeNull();
+  });
+
+  test("marks a status it doesn't know, over the grey it shares with missing", async () => {
+    stub();
+    const qc = createQueryClient();
+    renderDetectors(qc);
+    const section = (await screen.findByText(SET1)).closest(
+      ".detector-section",
+    )!;
+    const canvas = section.querySelector("canvas")!;
+
+    act(() =>
+      applyLiveMessage(
+        qc,
+        snapshot({
+          sfmSet0: {
+            workers: { "0": { status: "error" }, "1": { status: "missing" } },
+          },
+        }),
+      ),
+    );
+    await waitFor(() => expect(drawn.get(canvas)?.texts).toHaveLength(1));
+    const { fills, texts } = drawn.get(canvas)!;
+    // Unknown, missing and unreported are all the same grey...
+    expect(new Set(fills)).toEqual(new Set(["#d1d5db"]));
+    expect(fills).toHaveLength(189);
+    // ...and only the unknown one is marked, in a colour that shows on it.
+    const [mark, x, y, colour] = texts[0];
+    expect(mark).toBe("?");
+    expect(colour).toBe("#1a1a1a");
     for (const v of [x, y]) {
       expect(v).toBeGreaterThan(0);
       expect(v).toBeLessThan(400);

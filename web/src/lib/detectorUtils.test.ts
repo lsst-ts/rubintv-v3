@@ -2,22 +2,27 @@ import {
   createPlaceholders,
   getStatusClass,
   getStatusColor,
+  getStatusLabel,
 } from "./detectorUtils";
 
-// Cluster Status's worker-state styling: each known state has its own class
-// and canvas colour; anything else (including no report yet) reads as missing.
+// Cluster Status's worker-state styling: each known state has its own class,
+// canvas colour and name. A status the page doesn't know shares the missing
+// grey on the canvas, but has a class and a name of its own, so it can't be
+// read as a worker that reported nothing.
 
 test.each([
-  ["free", "status-free", "#22c55e"],
-  ["busy", "status-busy", "#eab308"],
-  ["queued", "status-queued", "#ef4444"],
-  ["restarting", "status-restarting", "#a163ac"],
-  ["guest", "status-guest", "#3b82f6"],
-  ["missing", "status-missing", "#d1d5db"],
-  ["something-new", "status-missing", "#d1d5db"],
-])("%s → %s, %s", (status, cls, color) => {
+  ["free", "status-free", "#22c55e", "Free"],
+  ["busy", "status-busy", "#eab308", "Busy"],
+  ["queued", "status-queued", "#ef4444", "Queued"],
+  ["restarting", "status-restarting", "#a163ac", "Restarting"],
+  ["guest", "status-guest", "#3b82f6", "Guest payload"],
+  ["missing", "status-missing", "#d1d5db", "Missing"],
+  ["something-new", "status-unknown", "#d1d5db", "Unknown: something-new"],
+  ["", "status-unknown", "#d1d5db", "Unknown: (blank)"],
+])("%s → %s, %s, %s", (status, cls, color, label) => {
   expect(getStatusClass(status)).toBe(cls);
   expect(getStatusColor(status)).toBe(color);
+  expect(getStatusLabel(status)).toBe(label);
 });
 
 test("placeholders give a set its advertised worker count, all missing", () => {

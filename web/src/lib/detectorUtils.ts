@@ -1,9 +1,7 @@
 // Helpers for the Cluster Status (detector) view. Ported from the original
-// rubintv detectorUtils — status colours/classes, the reset-key prefix, and
+// rubintv detectorUtils — status colours/classes, each status in words, and
 // placeholder generation for sets that report a worker count but no per-worker
 // detail yet.
-
-export const RESET_PREFIX = "RUBINTV_CONTROL_RESET_";
 
 export interface WorkerStatus {
   status: string;
@@ -31,8 +29,34 @@ export function getStatusClass(status: string): string {
       return "status-restarting";
     case "guest":
       return "status-guest";
-    default:
+    case "missing":
       return "status-missing";
+    // A status the page has no colour for (the cluster's vocabulary has
+    // grown): its own class, so it is not passed off as a worker that
+    // reported nothing.
+    default:
+      return "status-unknown";
+  }
+}
+
+// A status in words, as the legend names it. One the page doesn't know is
+// given as it came, so a new one can be read off the page.
+export function getStatusLabel(status: string): string {
+  switch (status) {
+    case "free":
+      return "Free";
+    case "busy":
+      return "Busy";
+    case "queued":
+      return "Queued";
+    case "restarting":
+      return "Restarting";
+    case "guest":
+      return "Guest payload";
+    case "missing":
+      return "Missing";
+    default:
+      return `Unknown: ${status || "(blank)"}`;
   }
 }
 
@@ -48,6 +72,8 @@ export function getStatusColor(status: string): string {
       return "#a163ac";
     case "guest":
       return "#3b82f6";
+    // Missing, and any status the page doesn't know: the canvas marks the
+    // second kind with a "?" over the same grey.
     default:
       return "#d1d5db";
   }

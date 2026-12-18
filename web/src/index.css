@@ -25,7 +25,6 @@
   --ink: #23282d;
   --ink-2: #4b525a;
   --ink-soft: #828b93;
-  --line: #23282d;
   --line-soft: #e3e8ea;
   --line-mid: #ccd3d7;
   --stroke: #23282d;          /* structural hairlines (charcoal in light) */
@@ -66,7 +65,6 @@
   --ink: #e8edef;
   --ink-2: #aeb7bd;
   --ink-soft: #808a91;
-  --line: #e8edef;
   --line-soft: #262d32;
   --line-mid: #38424a;
   --stroke: #3a444c;
@@ -105,31 +103,10 @@ body {
 }
 
 /* Display type on big titles + section heads. */
-.hand-b,
 h1, h2 {
   font-family: var(--display);
   letter-spacing: -0.012em;
 }
-.hand { font-family: var(--hand); }
-.mono { font-family: var(--mono); }
-
-/* ── Buttons ───────────────────────────────────────────────────────────── */
-.btn {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 6px 12px;
-  border: 1px solid var(--line-mid);
-  border-radius: 6px;
-  background: var(--paper);
-  font-family: var(--hand);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ink);
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
-}
-.btn:hover { background: var(--paper-3); border-color: var(--ink-soft); }
-.btn-tab { background: var(--paper-2); }
-.btn-active, .btn.btn-active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 
 /* ── Tags / pills ──────────────────────────────────────────────────────── */
 .tag {
@@ -148,6 +125,9 @@ h1, h2 {
 @keyframes pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.5; transform: scale(0.8); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tag.live::before { animation: none; }
 }
 /* A live tag's other state: the view follows the newest data but the tab's
    connection is down, so nothing is arriving. Amber like the header's
@@ -230,7 +210,7 @@ h1, h2 {
   overflow: hidden; text-overflow: ellipsis;
 }
 
-/* ── Main column ───────────────────────────────────────────────────────── */
+/* ── Main column and its topbar (breadcrumbs, title row, tabs, date) ───── */
 .main { overflow: hidden; display: flex; flex-direction: column; position: relative; }
 /* No sidebar: the main column fills the app-root on its own. */
 .app-root .main--full { flex: 1; min-height: 0; }
@@ -567,7 +547,7 @@ h1, h2 {
   margin-left: 0.5rem;
 }
 
-/* ── Scan-stage badges ─────────────────────────────────────────────────── */
+/* ── Status page: stage badges, title-row pills, key and disk cache ────── */
 /* One width for every pill, so the column of them lines up down a card: the
    longest label (eight mono characters) plus the side padding. */
 .scan-stage {
@@ -1047,13 +1027,17 @@ h1, h2 {
   background: var(--paper-3); transform: translateY(-2px);
   border-color: var(--accent-line); box-shadow: var(--shadow-pop);
 }
+@media (prefers-reduced-motion: reduce) {
+  .loc-card:hover { transform: none; }
+}
 .loc-card-top { display: flex; align-items: center; justify-content: space-between; }
 .loc-name { font-family: var(--display); font-weight: 700; font-size: 24px; letter-spacing: -0.012em; white-space: nowrap; }
 .loc-arrow { font-family: var(--mono); font-size: 18px; color: var(--ink-soft); }
 .loc-card:hover .loc-arrow { color: var(--accent); }
 .loc-label { font-family: var(--mono); font-size: 11px; color: var(--ink-soft); }
 
-/* Location page: camera groups as a card grid. */
+/* ── Location page (camera cards) ──────────────────────────────────────── */
+/* Camera groups as a card grid. */
 .cam-group { margin-bottom: 22px; }
 .cam-group-h {
   font-family: var(--hand); font-size: 13px; color: var(--ink-soft);
@@ -1077,6 +1061,9 @@ h1, h2 {
 }
 .cam-card.off { opacity: 0.55; cursor: not-allowed; }
 .cam-card.off:hover { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cam-card:hover:not(.off) { transform: none; }
+}
 .cam-card-body { padding: 11px 13px 12px; display: flex; flex-direction: column; gap: 6px; }
 .cam-card:hover:not(.off) .cam-card-body { background: var(--paper-2); }
 .cam-card--plain .cam-card-body { padding: 14px 14px 13px; }
@@ -1118,33 +1105,6 @@ h1, h2 {
 .cam-card-status.on::before { background: var(--accent-bright); }
 .cam-card-status.stale { color: var(--warn); }
 .cam-card-status.stale::before { background: var(--warn); }
-
-.dot {
-  display: inline-block;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  margin-left: 0.5rem;
-}
-/* Camera data freshness (location buttons): green = has data this observing
-   day, amber = online but no data today (showing an earlier night), grey =
-   offline in config. Full meaning is in the dot's title/aria-label. */
-.dot.fresh { background: var(--good); }
-.dot.stale { background: var(--warn); }
-.dot.offline { background: var(--line-mid); }
-
-/* ── Controls / table header rows ──────────────────────────────────────── */
-.controls {
-  display: flex;
-  gap: 1rem;
-  align-items: center;
-  margin: 0.75rem 0;
-}
-.table-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-}
 
 /* ── Camera table ──────────────────────────────────────────────────────── */
 .cam-table {
@@ -1199,7 +1159,6 @@ h1, h2 {
 }
 .cam-toolbar .tb-btn .ui-icon.chevron { margin-left: 1px; }
 
-/* Date picker: a trigger button + a two-month calendar popover. */
 /* Header clocks (UTC + time-since-last) — borderless, just the readouts. */
 .status-pill {
   display: inline-flex; align-items: center;
@@ -1235,6 +1194,9 @@ h1, h2 {
 }
 .data-as-of.is-stale { color: var(--warn); font-weight: 600; }
 
+/* ── Date picker (steppers, trigger, popover) ──────────────────────────── */
+/* A trigger button that opens a popover: a two-month calendar or a year
+   heatmap (the two sections below). */
 /* Prev/next-day steppers flanking the date picker. */
 .date-stepper { display: inline-flex; align-items: center; gap: 4px; }
 .cam-toolbar .tb-btn.step {
@@ -1335,7 +1297,7 @@ h1, h2 {
 }
 .date-pop .today-link:hover { color: var(--ink); border-bottom-color: var(--ink); }
 
-/* ── Two-month view ──────────────────────────────────────────────────────── */
+/* ── Date picker: two-month view ───────────────────────────────────────── */
 .dp-two-grids { display: grid; grid-template-columns: 1fr 1fr; width: 560px; max-width: calc(100vw - 24px); }
 .dp-two-grids .dp-month + .dp-month { border-left: 1px solid var(--line-soft); }
 .dp-month { padding: 10px 12px 12px; }
@@ -1396,7 +1358,7 @@ h1, h2 {
 .dp-day.disabled { color: var(--line-soft); cursor: not-allowed; }
 .dp-day.disabled:hover { background: transparent; }
 
-/* ── Year-heatmap view ───────────────────────────────────────────────────── */
+/* ── Date picker: year-heatmap view ────────────────────────────────────── */
 .dh-scroll { max-height: 56vh; overflow-y: auto; padding: 12px 14px 4px; }
 .dh-empty {
   padding: 24px; text-align: center;
@@ -1486,6 +1448,7 @@ h1, h2 {
 .dh-legend .dh-day { cursor: default; }
 .dh-hint { margin-left: auto; font-style: italic; }
 
+/* ── Date picker: per-day marks and movie nights (both views) ──────────── */
 /* A day that also has a per-night artifact (exposure picker `perDay`, e.g. a
    night with Tonight's Movie): a movie-violet dog-ear in the cell's top-right
    corner, in both views, keyed in the heading. A right-angled triangle drawn
@@ -1537,7 +1500,8 @@ h1, h2 {
   border-bottom-color: var(--ink);
 }
 
-/* Column-picker popover. Its right edge drags wider (grips at the top- and
+/* ── Column picker popover (and the ScrollingTitle its names use) ──────── */
+/* Its right edge drags wider (grips at the top- and
    bottom-right corners) from the default 720px to reveal truncated column
    names. useColumnPickerWidth sets the max-width inline: until the longest
    name shows in full, or to main.app-content's right edge, whichever is
@@ -1623,7 +1587,7 @@ h1, h2 {
   background: var(--paper); color: var(--ink);
 }
 .cols-pop .picker-head .search:focus {
-  outline: 2px solid var(--accent-soft); outline-offset: -1px;
+  outline: 2px solid var(--accent); outline-offset: -1px;
 }
 .cols-pop .picker-head .bulk { display: inline-flex; gap: 6px; flex-shrink: 0; }
 .cols-pop .picker-head .bulk button {
@@ -1708,12 +1672,10 @@ h1, h2 {
    metadata columns; the table follows. */
 .cols-pop .order-section { margin-bottom: 12px; }
 .cols-pop .order-head { margin-bottom: 6px; }
-.cols-pop .order-head .sub,
-.cols-pop .picker-subhead {
+.cols-pop .order-head .sub {
   font-family: var(--hand); font-weight: 700; font-size: 11px;
   text-transform: uppercase; letter-spacing: 0.6px; color: var(--ink-soft);
 }
-.cols-pop .picker-subhead { margin: 4px 0 6px; }
 .cols-pop .order-empty {
   font-family: var(--hand); font-style: italic; color: var(--ink-soft);
   font-size: 13px; padding: 4px;
@@ -1736,7 +1698,7 @@ h1, h2 {
 .cols-pop .order-item:hover { background: var(--paper-3); }
 .cols-pop .order-item:active { cursor: grabbing; }
 .cols-pop .order-item:focus-visible {
-  outline: 2px solid var(--accent-soft); outline-offset: -1px;
+  outline: 2px solid var(--accent); outline-offset: -1px;
 }
 .cols-pop .order-item.dragging {
   background: var(--paper-3);
@@ -1751,10 +1713,9 @@ h1, h2 {
 }
 .cols-pop .order-item:hover .order-grip { color: var(--ink); }
 .cols-pop .order-grip .ui-icon { width: 15px; height: 15px; }
-/* The nudge buttons keep their normal pointer even though the row is grab. */
-.cols-pop .order-nudge button { cursor: pointer; }
 .cols-pop .order-label { flex: 1; }
 .cols-pop .order-nudge { display: inline-flex; gap: 2px; flex-shrink: 0; }
+/* The nudge buttons keep their normal pointer even though the row is grab. */
 .cols-pop .order-nudge button {
   border: 1px solid var(--stroke); border-radius: 3px;
   background: var(--paper); color: var(--ink);
@@ -1838,7 +1799,7 @@ h1, h2 {
 /* Column combobox inside the popover. */
 .filter-combo { position: relative; flex: 1; min-width: 0; }
 .filter-combo input { width: 100%; box-sizing: border-box; }
-.filter-combo input:focus { outline: 2px solid var(--accent-soft); outline-offset: -1px; }
+.filter-combo input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .filter-combo .list {
   position: absolute; top: calc(100% + 2px); left: 0; right: 0;
   max-height: 180px; overflow-y: auto;
@@ -2023,6 +1984,7 @@ a.per-day-item:hover { background: var(--paper-3); border-color: var(--ink-soft)
 }
 .button-table:hover { border-color: var(--accent); color: var(--accent); }
 
+/* ── Cell modal and the keyboard-shortcuts panel ───────────────────────── */
 /* Object-cell modal: fixed full-viewport backdrop with a centred card listing
    the cell's key/value pairs. Rendered via a portal on document.body. */
 .cell-modal-backdrop {
@@ -2116,6 +2078,7 @@ kbd {
 }
 .cell-dict td.value { word-break: break-word; }
 
+/* ── Data table: row actions, copy confirmation, stripes, newest row ───── */
 /* Per-row action links. */
 .data-table td a { color: var(--accent); text-decoration: none; }
 .data-table td a:hover { text-decoration: underline; }
@@ -2296,17 +2259,19 @@ kbd {
 /* Orderable metadata labels: clickable, with a sort arrow when active. */
 .header-overlay .hdr-label.sortable { cursor: pointer; }
 .header-overlay .hdr-label.sortable:hover { color: var(--accent); }
-.header-overlay .hdr-label.sorted { color: var(--accent); font-weight: 600; }
+.header-overlay .hdr-label.sorted {
+  color: var(--accent); font-weight: 600;
+  padding-left: 13px;
+}
 /* The arrow sits at the label's left-bottom origin — the near end of the
    diagonal, right at the column edge — so it stays on screen even when the
-   title text is truncated by an ellipsis. Reserve room for it with the label's
-   left padding, and keep it out of the truncating text flow. */
+   title text is truncated by an ellipsis. Reserve room for it with the sorted
+   label's left padding (above), and keep it out of the truncating text flow. */
 .header-overlay .hdr-label .sort-arrow {
   position: absolute;
   left: 2px; bottom: 2px;
   font-size: 9px; line-height: 1;
 }
-.header-overlay .hdr-label.sorted { padding-left: 13px; }
 
 /* Seq.No header sort button (label lives in its own <th>, not the overlay). */
 .data-table thead th.seq .th-sort {
@@ -2318,6 +2283,7 @@ kbd {
 .data-table thead th.seq.sorted .th-sort { color: var(--accent); font-weight: 600; }
 .data-table thead th.seq .sort-arrow { font-size: 9px; }
 
+/* ── Channel pieces: cadence tag, viewer head, metadata panel ──────────── */
 /* Channel cadence tag (live / day) — shared by the browser cards and the
    single-exposure viewer head. */
 .chv-tag {
@@ -2367,7 +2333,7 @@ kbd {
   color: var(--ink-soft);
   cursor: pointer;
 }
-.chv-meta-toggle:hover { color: var(--ink); border-color: var(--line-strong); }
+.chv-meta-toggle:hover { color: var(--ink); border-color: var(--ink-soft); }
 .chv-meta-toggle svg { width: 14px; height: 14px; }
 /* Open panel: chevron-down points up to say "fold up". */
 .chv-section-h .chv-meta-toggle svg { transform: rotate(180deg); }
@@ -2406,6 +2372,9 @@ kbd {
 }
 .chc-dayobs--live .chc-dayobs-dot {
   background: var(--good); animation: pulse 1.5s infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chc-dayobs--live .chc-dayobs-dot { animation: none; }
 }
 /* Tonight, but the tab's connection is down: a hollow, still dot. Not amber,
    which on this line means an older night. */
@@ -2447,6 +2416,9 @@ kbd {
   transition: transform 120ms ease, border-color 120ms ease;
 }
 .chc-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  .chc-card:hover { transform: none; }
+}
 .chc-frame {
   position: relative;
   aspect-ratio: 4 / 3;
@@ -2560,7 +2532,6 @@ kbd {
    triggers a horizontal scrollbar on the page. */
 .channel-view .media,
 .channel-view .metadata-sidebar { min-width: 0; }
-.channel-view .table-header,
 .channel-view .channel-head { grid-area: header; margin-bottom: 0; }
 /* The media column fills the view height so the image frame below can own a
    bounded vertical scroll region (rather than growing the whole page). */
@@ -2729,12 +2700,6 @@ a.seq-arrow:hover { background: var(--line-soft); }
   display: flex; align-items: center; gap: 10px;
   padding: 10px 0;
   border-bottom: 1px solid var(--line-soft);
-}
-.allsky-toolbar .date-field {
-  font-family: var(--mono); font-size: 12px;
-  padding: 5px 8px;
-  border: 1px solid var(--line-mid); border-radius: 6px;
-  background: var(--paper); color: var(--ink);
 }
 
 /* The media stage: one cell per tile. On All Sky's current day that's the
@@ -3002,6 +2967,7 @@ a.seq-arrow:hover { background: var(--line-soft); }
   object-fit: contain;
 }
 
+/* ── Channel view on narrow screens ────────────────────────────────────── */
 @media (max-width: 700px) {
   .channel-view {
     grid-template-columns: 1fr;
@@ -3045,6 +3011,9 @@ a.seq-arrow:hover { background: var(--line-soft); }
 .status-restarting { background: #d4b8e0; }
 .status-guest { background: #b8d4e0; }
 .status-missing { background: #d8d8d4; }
+/* A status the page has no colour for: the missing grey with a "?" on it
+   (see UNKNOWN_MARK), so it is told from missing by more than a shade. */
+.status-unknown { background: #d8d8d4; }
 
 .legend {
   margin: 0.75rem 0 1rem;
@@ -3071,6 +3040,12 @@ a.seq-arrow:hover { background: var(--line-soft); }
   height: 0.85rem;
   border: 1px solid var(--stroke);
   border-radius: 2px;
+}
+/* The unknown swatch carries the mark its cells do. */
+.legend-color.status-unknown {
+  display: flex; align-items: center; justify-content: center;
+  color: #1a1a1a;
+  font-size: 0.65rem; font-weight: 700; line-height: 1;
 }
 
 /* Plain data tables outside a .table-wrap (Status / Other Queues) use natural
@@ -3102,8 +3077,8 @@ a.seq-arrow:hover { background: var(--line-soft); }
   align-items: start;
   margin-bottom: 1rem;
 }
-.main-detectors { grid-template-columns: 1fr 1fr var(--step1b-col, 9rem); }
-.aos-detectors { grid-template-columns: 1fr 1fr 1fr 1fr var(--step1b-col, 9rem); }
+.main-detectors { grid-template-columns: 1fr 1fr 9rem; }
+.aos-detectors { grid-template-columns: 1fr 1fr 1fr 1fr 9rem; }
 
 /* Each worker set is a framed card (design's .wf box). */
 .detector-section,
@@ -3185,7 +3160,8 @@ a.seq-arrow:hover { background: var(--line-soft); }
   align-items: center;
   justify-content: center;
 }
-.detector-cell.status-missing { background: #c8ccd4; }
+.detector-cell.status-missing,
+.detector-cell.status-unknown { background: #c8ccd4; }
 .queue-length {
   color: #1a1a1a;
   font-weight: 700;
@@ -3234,13 +3210,6 @@ a.seq-arrow:hover { background: var(--line-soft); }
   background: var(--paper-3);
   color: var(--ink);
 }
-.admin-feedback {
-  font-size: 0.85rem;
-  padding: 0.4rem 0.75rem;
-  border-radius: 0.25rem;
-}
-.admin-feedback.ok { background: var(--accent-soft); color: var(--good); }
-.admin-feedback.err { background: var(--paper-3); color: var(--warn); }
 /* Each row of boxes is a grid, so its boxes share the width evenly and wrap
    as a whole: the menus row has one column per menu (--cols, set from the
    config), the commands row a double column for the free-form box. Medium
@@ -3521,7 +3490,6 @@ button.danger:disabled {
 .mosaic-meta-row dd { margin: 0; text-align: right; }
 
 /* Headerless embed: drop the shell padding so the grid fills the iframe. */
-.shell.headerless { display: block; }
 .shell.headerless .app-content { padding: 0.75rem; }
 
 /* ── 404 ───────────────────────────────────────────────────────────────────
