@@ -303,7 +303,7 @@ describe("live mode at the start of an observing day", () => {
   // A day is the camera's newest from its first object of any kind, hours
   // before a given channel's first frame on it.
   const shown = () => document.querySelector(".seq-current")?.textContent;
-  const tell = (type: string, date: string) =>
+  const tell = (type: "channelData" | "calendarUpdate", date: string) =>
     act(() =>
       pushLiveMessage({ type, location: "local", camera: "auxtel", date }),
     );

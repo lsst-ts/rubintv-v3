@@ -49,7 +49,10 @@ const caught = (views: RouteObject[]): RouteObject[] =>
 // Path-based route table — each path fully describes a tab's state, so a
 // deep link restores the exact view on hard reload (Decision 7). The backend
 // serves a catch-all -> index.html in production (Phase 7) so these resolve.
-// Specific suffix routes precede the channel catch-all.
+// The router ranks a fixed segment above a parameter, whatever the order
+// here, so "status" or "current" is never read as a location or a channel
+// name; the config loader refuses a location, camera or channel that takes
+// one of those words.
 export const routes: RouteObject[] = [
   {
     path: "/",
@@ -59,8 +62,8 @@ export const routes: RouteObject[] = [
     errorElement: <RouteError whole />,
     children: caught([
       { index: true, element: <Home /> },
-      // Site-wide views; these precede :location so their fixed path segments
-      // aren't read as location names. Cluster status and admin control
+      // Site-wide views; their fixed path segments outrank :location, so
+      // they aren't read as location names. Cluster status and admin control
       // readback are deployment-wide (their config lives at the top level,
       // not under a location), so they are not camera sub-pages.
       { path: "status", element: <Status /> },
@@ -71,16 +74,16 @@ export const routes: RouteObject[] = [
       { path: "guide/:instrument", element: <Guide /> },
       { path: ":location", element: guarded(<Location />) },
       { path: ":location/:camera", element: guarded(<CameraTable />) },
-      // The Channels tab: a browser of the camera's channels. Precedes the
-      // channel catch-all so "channels" isn't read as a channel name.
+      // The Channels tab: a browser of the camera's channels. The fixed
+      // "channels" outranks :channel, so it isn't read as a channel name.
       { path: ":location/:camera/channels", element: guarded(<ChannelBrowser />) },
       { path: ":location/:camera/nightly-summary", element: guarded(<NightReport />) },
       { path: ":location/:camera/night-report", element: <NightReportRedirect /> },
       { path: ":location/:camera/allsky", element: guarded(<AllSky />) },
       { path: ":location/:camera/mosaic", element: guarded(<Mosaic />) },
       // Live "current" view: follows the latest image as new exposures arrive,
-      // keeping the URL stable. Precedes the channel catch-all so "current" is
-      // read as the live suffix, not a seq/date deep link.
+      // keeping the URL stable. Its fixed "current" suffix makes it a route
+      // of its own, apart from the seq/date deep link.
       {
         path: ":location/:camera/:channel/current",
         element: guarded(<Channel live />),

@@ -31,9 +31,13 @@ export class ApiError extends Error {
   }
 }
 
-async function getJson<T>(path: string): Promise<T> {
+// `signal` is the query's own (TanStack Query hands one to each query
+// function): given it, a request whose page has gone, or which a newer one
+// has replaced, stops downloading instead of running to its end unread.
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const resp = await fetch(`${BASE}/api${path}`, {
     headers: { Accept: "application/json" },
+    signal,
   });
   if (!resp.ok) {
     throw new ApiError(resp.status, `GET ${path} -> ${resp.status}`);
@@ -89,17 +93,31 @@ export const api = {
     getJson<GuideBlocksOut>(`/guide/${enc(instrument)}/blocks`),
   guidePrograms: () => getJson<ProgramNamesOut>("/guide/programs"),
 
-  location: (loc: string) => getJson<LocationOut>(`/locations/${enc(loc)}`),
+  // Each reader that takes arguments also takes the query's abort signal, as
+  // an optional last one (see getJson). Those that take none don't: several
+  // are handed to useQuery as they are (`queryFn: api.locations`), which
+  // calls them with its context object.
+  location: (loc: string, signal?: AbortSignal) =>
+    getJson<LocationOut>(`/locations/${enc(loc)}`, signal),
 
-  camera: (loc: string, cam: string) =>
-    getJson<CameraOut>(`/locations/${enc(loc)}/cameras/${enc(cam)}`),
+  camera: (loc: string, cam: string, signal?: AbortSignal) =>
+    getJson<CameraOut>(`/locations/${enc(loc)}/cameras/${enc(cam)}`, signal),
 
-  calendar: (loc: string, cam: string) =>
-    getJson<CalendarOut>(`/locations/${enc(loc)}/cameras/${enc(cam)}/calendar`),
+  calendar: (loc: string, cam: string, signal?: AbortSignal) =>
+    getJson<CalendarOut>(
+      `/locations/${enc(loc)}/cameras/${enc(cam)}/calendar`,
+      signal,
+    ),
 
-  datePayload: (loc: string, cam: string, date: string) =>
+  datePayload: (
+    loc: string,
+    cam: string,
+    date: string,
+    signal?: AbortSignal,
+  ) =>
     getJson<DatePayload>(
       `/locations/${enc(loc)}/cameras/${enc(cam)}/dates/${enc(date)}`,
+      signal,
     ),
 
   // A date's metadata, as what changed since the version (`since`, an ETag)
@@ -110,15 +128,23 @@ export const api = {
     cam: string,
     date: string,
     since: string | null,
+    signal?: AbortSignal,
   ) =>
     getJson<MetadataChanges>(
       `/locations/${enc(loc)}/cameras/${enc(cam)}/metadata/${enc(date)}/changes` +
         (since === null ? "" : `?since=${enc(since)}`),
+      signal,
     ),
 
-  nightReport: (loc: string, cam: string, date: string) =>
+  nightReport: (
+    loc: string,
+    cam: string,
+    date: string,
+    signal?: AbortSignal,
+  ) =>
     getJson<NightReportOut>(
       `/locations/${enc(loc)}/cameras/${enc(cam)}/nightly-summary/${enc(date)}`,
+      signal,
     ),
 
   // Site-wide control readback and admin menus. These are deployment-wide

@@ -35,6 +35,11 @@ export function useMetadata(
   const qc = useQueryClient();
   const { data, isLoading, isError } = useQuery<MetadataDoc>({
     queryKey: queryKeys.metadata(location, camera, date),
+    // The query's abort signal is left unused on purpose. Going from the
+    // table into an image unmounts one reader of this date and mounts the
+    // next, and a query that takes the signal is stopped in between: the
+    // download in flight (the whole document, on a date's first fetch) is
+    // the one the next page wants, so it runs on.
     queryFn: () => fetchMetadata(qc, location, camera, date),
     enabled: date !== "",
     staleTime: date ? staleTimeForDate(new Date(date)) : 0,

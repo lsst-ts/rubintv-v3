@@ -54,7 +54,8 @@ import {
   type TableScroll,
 } from "./CameraDataTable";
 
-// Why a date's rows couldn't be fetched, for the notice that stands where
+// Why a date's rows (or, with no date in the URL, the camera's list of dates)
+// couldn't be fetched, for the notice that stands where
 // the table would. With the tab's live connection down the reason is the
 // server, and the fetch is made again when the connection returns (the
 // provider refetches everything then). This goes by the socket itself, not
@@ -62,15 +63,15 @@ import {
 // already failed, and for those seconds the advice below would be wrong.
 // Otherwise the request failed with the tab still in touch, and nothing
 // will retry it.
-function loadFailure(date: string, error: Error, connectionDown: boolean): string {
+function loadFailure(what: string, error: Error, connectionDown: boolean): string {
   if (connectionDown) {
-    return `Can't load ${date}: the server is unreachable. It will load when the connection is back.`;
+    return `Can't load ${what}: the server is unreachable. It will load when the connection is back.`;
   }
   const why =
     error instanceof ApiError
       ? `the server answered with an error (HTTP ${error.status})`
       : "the server didn't answer";
-  return `Can't load ${date}: ${why}. Reload the page to try again.`;
+  return `Can't load ${what}: ${why}. Reload the page to try again.`;
 }
 
 // The main camera view: toolbar, per-seq-num table with channel columns
@@ -100,13 +101,17 @@ export function CameraTable() {
 
   const { data: cameraInfo, isPending: cameraPending } = useQuery({
     queryKey: queryKeys.camera(location, camera),
-    queryFn: () => api.camera(location, camera),
+    queryFn: ({ signal }) => api.camera(location, camera, signal),
     staleTime: STALE.config,
   });
 
-  const { data: calendar, isPending: calendarPending } = useQuery({
+  const {
+    data: calendar,
+    isPending: calendarPending,
+    error: calendarError,
+  } = useQuery({
     queryKey: queryKeys.calendar(location, camera),
-    queryFn: () => api.calendar(location, camera),
+    queryFn: ({ signal }) => api.calendar(location, camera, signal),
     staleTime: STALE.calendar,
   });
 
@@ -148,7 +153,7 @@ export function CameraTable() {
     error: payloadError,
   } = useQuery({
     queryKey: queryKeys.datePayload(location, camera, date),
-    queryFn: () => api.datePayload(location, camera, date),
+    queryFn: ({ signal }) => api.datePayload(location, camera, date, signal),
     enabled: date !== "",
     staleTime: date ? staleTimeForDate(new Date(date)) : 0,
   });
@@ -386,11 +391,15 @@ export function CameraTable() {
     isNewestDate && cameraInfo?.time_since_clock
       ? cameraInfo.time_since_clock.label
       : null;
+  // The newest exposure that has a "Date begin": an image often lands before
+  // its metadata row, and for those seconds the clock goes on counting from
+  // the exposure before rather than going blank.
   const lastImageTime = useMemo(() => {
-    const newest = allSeqNums[0];
-    if (newest === undefined) return null;
-    const v = metadata[String(newest)]?.["Date begin"];
-    return v == null ? null : String(v);
+    for (const seq of allSeqNums) {
+      const v = metadata[String(seq)]?.["Date begin"];
+      if (v != null && v !== "") return String(v);
+    }
+    return null;
   }, [allSeqNums, metadata]);
 
   // The full ordered column model: sticky seq, channel chips, per-row action
@@ -682,9 +691,18 @@ export function CameraTable() {
           resolved date finished loading with no rows. Either way, skip the
           (tall, angled-header) table and show a tidy notice instead. */}
       {date === "" ? (
-        /* No resolved date: either the calendar is still loading (the loader
-           above covers it) or it loaded with no dates for this camera. */
-        calendarPending ? null : (
+        /* No resolved date: the calendar is still loading (the loader above
+           covers it), it couldn't be fetched, or it loaded with no dates for
+           this camera. Only the last says the camera has no data. */
+        calendarPending ? null : calendarError && !calendar ? (
+          <div className="table-empty" role="alert">
+            {loadFailure(
+              "this camera's dates",
+              calendarError,
+              liveStatus !== "open",
+            )}
+          </div>
+        ) : (
           <div className="table-empty">
             No dates with data for this camera yet.
           </div>
@@ -711,6 +729,7 @@ export function CameraTable() {
         <CameraDataTable
           columns={columns}
           seqNums={seqNums}
+          newestSeq={allSeqNums[0]}
           metadata={metadata}
           payload={payload}
           channelColour={channelColour}

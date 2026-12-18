@@ -24,6 +24,7 @@ function tableProps(over: Partial<Props> = {}): Props {
   return {
     columns: COLUMNS,
     seqNums: [8, 7],
+    newestSeq: 8,
     metadata: {
       "7": {
         Exposure: 30,
@@ -112,6 +113,13 @@ test("a seq without an image in a channel shows an empty chip, not a link", () =
 test("the newest exposure is highlighted, whatever the row order", () => {
   renderTable({ seqNums: [7, 8] });
   expect(rowFor(8).className).toBe("newest");
+  expect(rowFor(7).className).toBe("");
+});
+
+test("with the newest exposure filtered out, no row is marked newest", () => {
+  // Seq 8 is the date's newest and a filter has left only 7: the highlight
+  // means the newest exposure, not the newest row on show.
+  renderTable({ seqNums: [7], newestSeq: 8 });
   expect(rowFor(7).className).toBe("");
 });
 
@@ -373,6 +381,27 @@ test("keys stay with a focused field, popup or other scroll box", () => {
   press("PageDown");
   list.remove();
   expect(wrap.scrollTop).toBe(0);
+});
+
+test("keys stay off the table while a modal is up, wherever focus is", () => {
+  const { container } = renderTable();
+  const { wrap } = scrollBox(container);
+  // A modal over the page, and focus on a button of the page behind it
+  // (Tab can get there from a modal that doesn't keep it).
+  const modal = document.createElement("div");
+  modal.setAttribute("aria-modal", "true");
+  const behind = document.createElement("button");
+  document.body.append(modal, behind);
+  behind.focus();
+
+  press("PageDown");
+  press("ArrowDown");
+  expect(wrap.scrollTop).toBe(0);
+
+  modal.remove();
+  press("PageDown");
+  expect(wrap.scrollTop).toBeGreaterThan(0);
+  behind.remove();
 });
 
 test("a focused control keeps Space but passes on the page keys", () => {

@@ -3,7 +3,7 @@ import { useNow, utcClock } from "../lib/lastPoll";
 // Header clocks: a live UTC wall clock, and — for cameras that have a
 // time_since_clock configured, on the camera's newest date with data only
 // (which needn't be the live day) — a "time since last image" clock derived
-// from the newest exposure's "Date begin" timestamp.
+// from the "Date begin" timestamp of the newest exposure that has one.
 // Both tick once a second. Mirrors the design's LiveStatusPill.
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -31,7 +31,8 @@ interface Props {
   // Label for the time-since clock (camera's time_since_clock.label), or null
   // when the camera has no such clock / it shouldn't show (e.g. historical day).
   sinceLabel: string | null;
-  // The latest exposure's "Date begin" timestamp string, if available.
+  // The "Date begin" timestamp string of the latest exposure that has one
+  // (the very latest may have no metadata row yet), if any does.
   lastImage: string | null;
 }
 
@@ -52,8 +53,10 @@ export function LiveClocks({ sinceLabel, lastImage }: Props) {
 
   const since = sinceLabel ? elapsed(now, lastMs) : null;
 
+  // No live-region role: the text changes every second, and a screen reader
+  // would read each change out.
   return (
-    <span className="status-pill" role="status">
+    <span className="status-pill">
       <span className="clocks">
         <span className="clock-label">UTC</span>
         <span className="clock-time">{utcClock(now)}</span>

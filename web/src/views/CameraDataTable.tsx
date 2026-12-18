@@ -20,7 +20,7 @@ import { useAngledHeaders } from "../lib/useAngledHeaders";
 import { cellFlagClass, formatCell } from "../lib/metaCells";
 import { fillTemplate } from "../lib/links";
 import { useAutoHideTopbar, type Density } from "../lib/prefs";
-import { pressed } from "../lib/shortcuts";
+import { pageKeysPaused, pressed } from "../lib/shortcuts";
 import { CopyButton } from "../components/CopyButton";
 import { CellModal } from "../components/CellModal";
 import { ViewerIcon, QuicklookIcon, DetailsIcon } from "../components/Icons";
@@ -409,6 +409,9 @@ const Row = memo(function Row({
 interface Props {
   columns: Column[];
   seqNums: number[];
+  // The date's newest exposure, which gets the highlight when its row is
+  // among seqNums. A filter can leave it out, and then no row is marked.
+  newestSeq: number;
   metadata: Metadata;
   payload: DatePayload | undefined;
   channelColour: Record<string, string>;
@@ -450,6 +453,7 @@ export interface ScrollEdges {
 function CameraDataTableInner({
   columns,
   seqNums,
+  newestSeq,
   metadata,
   payload,
   channelColour,
@@ -582,15 +586,6 @@ function CameraDataTableInner({
     [wrapRef],
   );
 
-  // The "newest" highlight tracks the largest seq, not the visually-first row:
-  // sorting ascending (or by any metadata column) can put the oldest exposure
-  // at the top, and marking row 0 "newest" would then mislabel it. seqNums may
-  // be in any order, so take the max explicitly.
-  const maxSeq = useMemo(
-    () => (seqNums.length ? Math.max(...seqNums) : -1),
-    [seqNums],
-  );
-
   const rowVirtualizer = useVirtualizer({
     count: seqNums.length,
     getScrollElement: () => wrapRef.current,
@@ -639,7 +634,9 @@ function CameraDataTableInner({
         ROW_EST[density],
         (offset) => rowVirtualizer.getVirtualItemForOffset(offset),
       );
-      if (to === null || focusOwnsKey(e, wrap)) return;
+      // A modal over the page takes the keys whether or not focus is still
+      // inside it: Tab can leave one that doesn't hold it.
+      if (to === null || pageKeysPaused() || focusOwnsKey(e, wrap)) return;
       e.preventDefault();
       wrap.scrollTop = to;
     };
@@ -794,7 +791,9 @@ function CameraDataTableInner({
               <Row
                 key={seq}
                 seq={seq}
-                isNewest={seq === maxSeq}
+                // The date's newest exposure, wherever a sort has put it:
+                // not the first row drawn, nor the newest a filter let by.
+                isNewest={seq === newestSeq}
                 dataIndex={vr.index}
                 measureRef={rowVirtualizer.measureElement}
                 columns={columns}

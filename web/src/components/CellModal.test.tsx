@@ -74,3 +74,51 @@ test("the close button, Escape, and an outside click each close it", () => {
   fireEvent.pointerDown(document.body);
   expect(onClose).toHaveBeenCalledTimes(3);
 });
+
+test("it takes focus while open, keeps Tab inside, and gives focus back", () => {
+  // The cell's button, which opened it.
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  opener.focus();
+
+  const { unmount } = render(
+    <CellModal header="H" data={{ a: 1 }} onClose={() => {}} />,
+  );
+  const dialog = screen.getByRole("dialog");
+  const close = screen.getByRole("button", { name: "Close" });
+  expect(document.activeElement).toBe(close);
+
+  // Tab, from the button or from the dialog itself (where a click on its
+  // text leaves focus), stays in the dialog. fireEvent returns false when
+  // the key's own action was stopped.
+  expect(fireEvent.keyDown(close, { key: "Tab" })).toBe(false);
+  expect(document.activeElement).toBe(close);
+  dialog.focus();
+  expect(document.activeElement).toBe(dialog);
+  expect(fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true })).toBe(false);
+  expect(document.activeElement).toBe(close);
+  // Other keys are left alone.
+  expect(fireEvent.keyDown(close, { key: "ArrowDown" })).toBe(true);
+
+  unmount();
+  expect(document.activeElement).toBe(opener);
+  opener.remove();
+});
+
+test("opened from something that isn't an HTML element, it closes without a throw", () => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("tabindex", "0");
+  document.body.append(svg);
+  svg.focus();
+  expect(document.activeElement).toBe(svg);
+
+  const { unmount } = render(
+    <CellModal header="H" data={{ a: 1 }} onClose={() => {}} />,
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Close" }),
+  );
+  unmount();
+  expect(document.activeElement).not.toBe(svg);
+  svg.remove();
+});

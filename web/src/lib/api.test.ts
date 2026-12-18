@@ -44,6 +44,28 @@ test("the metadata version asked from is escaped, and left out when there is non
   expect(urls).toEqual([path, `${path}?since=%22abc-2%22`]);
 });
 
+test("a reader given the query's abort signal passes it to the request", async () => {
+  // Without it a request whose page has gone downloads to its end, and a
+  // date's first metadata fetch is the whole document.
+  const signals: (AbortSignal | undefined)[] = [];
+  globalThis.fetch = ((_url: string, init?: RequestInit) => {
+    signals.push(init?.signal ?? undefined);
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+  }) as unknown as typeof fetch;
+  const { signal } = new AbortController();
+  await api.location("s", signal);
+  await api.camera("s", "c", signal);
+  await api.calendar("s", "c", signal);
+  await api.datePayload("s", "c", "d", signal);
+  await api.metadataChanges("s", "c", "d", null, signal);
+  await api.nightReport("s", "c", "d", signal);
+  expect(signals).toHaveLength(6);
+  expect(signals.every((s) => s === signal)).toBe(true);
+  // It is optional: a caller without one makes a plain request.
+  await api.camera("s", "c");
+  expect(signals.at(-1)).toBeUndefined();
+});
+
 test("media URLs escape every segment", () => {
   const root = `${BASE}/api/locations/${ESCAPED}/cameras/${ESCAPED}`;
   expect(

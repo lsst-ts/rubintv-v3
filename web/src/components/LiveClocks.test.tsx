@@ -14,6 +14,17 @@ test("UTC clock always shows", () => {
   expect(screen.getByText("14:01:23")).toBeDefined();
 });
 
+test("the clocks are not a live region, which would be read out each second", () => {
+  const { container } = render(
+    <LiveClocks
+      sinceLabel="Time since last image"
+      lastImage="2026-05-01T13:58:12"
+    />,
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(container.querySelector("[aria-live], [role]")).toBeNull();
+});
+
 test("time-since clock shows elapsed from Date begin when a label is given", () => {
   // Date begin is TAI: 13:58:12 TAI is 13:57:35 UTC, 3m 48s before now.
   render(

@@ -39,11 +39,14 @@ export function opLabel(type: FilterType, op: string): string {
   return OPS_BY_TYPE[type].find(([o]) => o === op)?.[1] ?? op;
 }
 
-const numeric = /^-?\d*\.?\d+$/;
+// A number as text, in every form JavaScript prints a finite one: the
+// exponent is how it writes anything under 1e-6 ("5e-7") or from 1e21 up
+// ("1e+21"), and one such value must not turn its column into text.
+const numeric = /^-?\d*\.?\d+(?:e[+-]?\d+)?$/i;
 
 // Infer a column's type from its values across the metadata. Numeric if every
-// present value parses as a number; otherwise string. Empty / all-missing
-// columns default to string.
+// present value is a finite number or parses as one; otherwise string. Empty /
+// all-missing columns default to string.
 export function inferType(metadata: Metadata, col: string): FilterType {
   if (col === SEQ_COL) return "number";
   let sawValue = false;
@@ -51,6 +54,7 @@ export function inferType(metadata: Metadata, col: string): FilterType {
     const v = row[col];
     if (v === null || v === undefined || v === "" || v === "—") continue;
     sawValue = true;
+    if (typeof v === "number" && Number.isFinite(v)) continue;
     if (!numeric.test(String(v).trim())) return "string";
   }
   return sawValue ? "number" : "string";
@@ -237,7 +241,13 @@ export function filtersToSeqFilter(filters: Filter[]): string | null {
   const clauses: string[] = [];
   for (const f of filters) {
     if (f.col !== SEQ_COL) continue;
-    if (f.op === "between" || f.op === "in") clauses.push(`${f.op}${join(f.value)}`);
+    if (f.op === "between") {
+      // A range is written as its two bounds, however it was typed: the
+      // filter takes "100-200" and "100 - 200" as well as "100, 200", and a
+      // hyphen left in the value would be read back as the clause separator.
+      const bounds = parseRange(f.value.trim());
+      clauses.push(`between${bounds ? bounds.join("_") : join(f.value)}`);
+    } else if (f.op === "in") clauses.push(`in${join(f.value)}`);
     else if (f.op === "=") clauses.push(f.value);
     else clauses.push(`${SEQ_TOKEN_FOR_OP[f.op] ?? f.op}${f.value}`);
   }
